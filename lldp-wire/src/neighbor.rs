@@ -1,8 +1,5 @@
 //! A fixed-size summary of one received frame.
-use crate::{
-    AddressFamily, ChassisIdSubtype, Error, Frame, OrgTlv, PortIdSubtype, RawTlv, Tlv, kind,
-    mdi_power,
-};
+use crate::{ChassisId, Error, Frame, OrgTlv, PortId, RawTlv, Tlv, kind, mdi_power};
 
 /// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,17 +76,18 @@ pub struct Neighbor {
     pub system_name: Text<NAME_LEN>,
     /// What the device is, often its model and software version; empty if it sent nothing.
     pub system_description: Text<DESCRIPTION_LEN>,
-    /// The first IPv4 management address; 0.0.0.0 = none. Other kinds, such as IPv6, are not kept
+    /// The first IPv4 management address that isn't 0.0.0.0. Other kinds, such as IPv6, are not kept
     /// here: find them with [`Frame::tlvs`].
-    pub management_ip: [u8; 4],
-    /// The VLAN of frames without a VLAN tag on this port (IEEE 802.1 Port VLAN ID); 0 = the port
-    /// has none, or the sender didn't say.
-    pub port_vlan: u16,
+    pub management_ip: Option<[u8; 4]>,
+    /// The VLAN of frames without a VLAN tag on this port (IEEE 802.1 Port VLAN ID).
+    /// `None` if the port has none, or the sender didn't say. The number is as sent, and may be over
+    /// 4094.
+    pub port_vlan: Option<u16>,
     /// That VLAN's name, if the sender lists it.
     pub port_vlan_name: Text<VLAN_NAME_LEN>,
-    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none, or sent 0, as
-    /// some AV-over-IP encoders do.
-    pub max_frame_size: u16,
+    /// The sender's maximum frame size (IEEE 802.3), as sent. `None` if it sent none, or sent
+    /// 0, as some AV-over-IP encoders do.
+    pub max_frame_size: Option<u16>,
     /// The sender says its port is the kind that supplies power (a PSE, IEEE 802.3 Power Via MDI).
     /// For whether PoE is supported and enabled on it, see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
     pub power_sourcing: bool,
@@ -117,15 +115,13 @@ impl Neighbor {
             Tlv::SystemName(s) => n.system_name = Text::from_text(s),
             Tlv::SystemDescription(s) => n.system_description = Text::from_text(s),
             Tlv::ManagementAddress(m) => {
-                if n.management_ip == [0; 4]
-                    && let Some(ip) = m.ipv4()
-                {
-                    n.management_ip = ip;
+                if n.management_ip.is_none() {
+                    n.management_ip = m.ipv4().filter(|ip| *ip != [0; 4]);
                 }
             }
             Tlv::Org(org) => match org.decode() {
-                OrgTlv::PortVlanId(v) => n.port_vlan = v,
-                OrgTlv::MaxFrameSize(s) => n.max_frame_size = s,
+                OrgTlv::PortVlanId(v) => n.port_vlan = (v != 0).then_some(v),
+                OrgTlv::MaxFrameSize(s) => n.max_frame_size = (s != 0).then_some(s),
                 OrgTlv::PowerViaMdi { support, .. } => {
                     n.power_sourcing = support & mdi_power::PSE != 0
                 }
@@ -135,23 +131,23 @@ impl Neighbor {
         })?;
         if let (Some(Ok(c)), Some(Ok(p))) = (chassis, port) {
             if let (Ok(Tlv::ChassisId(c_id)), Ok(Tlv::PortId(p_id))) = (c.decode(), p.decode()) {
-                n.chassis_id = id_text(
-                    c_id.value,
-                    c_id.subtype == ChassisIdSubtype::MacAddress,
-                    c_id.subtype == ChassisIdSubtype::NetworkAddress,
-                );
-                n.port_id = id_text(
-                    p_id.value,
-                    p_id.subtype == PortIdSubtype::MacAddress,
-                    p_id.subtype == PortIdSubtype::NetworkAddress,
-                );
+                n.chassis_id = match c_id {
+                    ChassisId::Mac(mac) => mac_text(mac),
+                    ChassisId::Ipv4(ip) => ipv4_text(ip),
+                    _ => Text::from(c.value.get(1..).unwrap_or_default()),
+                };
+                n.port_id = match p_id {
+                    PortId::Mac(mac) => mac_text(mac),
+                    PortId::Ipv4(ip) => ipv4_text(ip),
+                    _ => Text::from(p.value.get(1..).unwrap_or_default()),
+                };
             }
             n.msap = msap_hash(&c, &p);
         }
         // The name of the port's own VLAN, wherever in the frame the name and the ID come
         // (optional TLVs may be in any order).
-        if n.port_vlan != 0 {
-            let (vid, mut name) = (n.port_vlan, Text::default());
+        if let Some(vid) = n.port_vlan {
+            let mut name = Text::default();
             let _ = frame.walk(|tlv| {
                 if let Tlv::Org(org) = tlv
                     && let OrgTlv::VlanName { vlan, name: text } = org.decode()
@@ -188,7 +184,10 @@ impl Neighbor {
     /// standard still accepts.)
     pub fn same_attachment(&self, other: &Neighbor) -> bool {
         self.same_port(other)
-            && (self.port_vlan == other.port_vlan || self.port_vlan == 0 || other.port_vlan == 0)
+            && match (self.port_vlan, other.port_vlan) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
     }
 }
 
@@ -212,36 +211,32 @@ fn msap_hash(chassis: &RawTlv, port: &RawTlv) -> u64 {
     h
 }
 
-/// A chassis or port ID as text: a MAC address in hex, an IPv4 network address dotted (the
-/// family number leads a network address), anything else as it was sent.
-fn id_text(value: &[u8], mac: bool, network: bool) -> Text<ID_LEN> {
+/// `aa:bb:cc:dd:ee:ff`
+fn mac_text(mac: [u8; 6]) -> Text<ID_LEN> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut t = Text::default();
-    if mac && value.len() == 6 {
-        for (i, &b) in value.iter().enumerate() {
-            if i > 0 {
-                t.push(b":");
-            }
-            t.push(&[HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
+    for (i, &b) in mac.iter().enumerate() {
+        if i > 0 {
+            t.push(b":");
         }
-    } else if network
-        && value.len() == 5
-        && AddressFamily::from_number(value[0]) == AddressFamily::Ipv4
-    {
-        for (i, &b) in value[1..].iter().enumerate() {
-            if i > 0 {
-                t.push(b".");
-            }
-            if b >= 100 {
-                t.push(&[b'0' + b / 100]);
-            }
-            if b >= 10 {
-                t.push(&[b'0' + b / 10 % 10]);
-            }
-            t.push(&[b'0' + b % 10]);
+        t.push(&[HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
+    }
+    t
+}
+/// `192.0.2.1`
+fn ipv4_text(ip: [u8; 4]) -> Text<ID_LEN> {
+    let mut t = Text::default();
+    for (i, &b) in ip.iter().enumerate() {
+        if i > 0 {
+            t.push(b".");
         }
-    } else {
-        t.push(value);
+        if b >= 100 {
+            t.push(&[b'0' + b / 100]);
+        }
+        if b >= 10 {
+            t.push(&[b'0' + b / 10 % 10]);
+        }
+        t.push(&[b'0' + b % 10]);
     }
     t
 }

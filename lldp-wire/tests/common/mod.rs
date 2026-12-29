@@ -2,7 +2,7 @@
 //! crate reads from each LLDP frame, one line per TLV, in a form that is easy to diff and to
 //! compare with tcpdump's own decode (tools/compare_tcpdump.py).
 #![allow(dead_code)]
-use lldp_wire::{ChassisIdSubtype, Frame, Neighbor, OrgTlv, PortIdSubtype, Tlv};
+use lldp_wire::{ChassisId, Frame, Neighbor, OrgTlv, PortId, Tlv};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -137,21 +137,19 @@ pub fn digest(frame: &[u8]) -> String {
             Ok(Tlv::ChassisId(id)) => writeln!(
                 s,
                 "chassis-id {} {}",
-                id.subtype.number(),
-                if id.subtype == ChassisIdSubtype::MacAddress {
-                    mac(id.value)
-                } else {
-                    txt(id.value)
+                id.subtype().number(),
+                match id {
+                    ChassisId::Mac(m) => mac(&m),
+                    _ => txt(&raw.value[1..]),
                 }
             ),
             Ok(Tlv::PortId(id)) => writeln!(
                 s,
                 "port-id {} {}",
-                id.subtype.number(),
-                if id.subtype == PortIdSubtype::MacAddress {
-                    mac(id.value)
-                } else {
-                    txt(id.value)
+                id.subtype().number(),
+                match id {
+                    PortId::Mac(m) => mac(&m),
+                    _ => txt(&raw.value[1..]),
                 }
             ),
             Ok(Tlv::Ttl(v)) => writeln!(s, "ttl {v}"),
@@ -226,12 +224,18 @@ pub fn digest(frame: &[u8]) -> String {
         }
         .unwrap();
     }
-    match Neighbor::from_frame(&f) {
+    let n = Neighbor::from_frame(&f);
+    let ip = n
+        .as_ref()
+        .ok()
+        .and_then(|n| n.management_ip)
+        .unwrap_or([0; 4]);
+    match n {
         Err(e) => writeln!(s, "  result: rejected {e:?}"),
         Ok(n) => writeln!(s, "  result: chassis={} port={} ttl={} name={} description={} port-description={} management={}.{}.{}.{} vlan={} vlan-name={} max-frame={} pse={}",
             txt(n.chassis_id.as_bytes()), txt(n.port_id.as_bytes()), n.ttl, txt(n.system_name.as_bytes()), txt(n.system_description.as_bytes()),
-            txt(n.port_description.as_bytes()), n.management_ip[0], n.management_ip[1], n.management_ip[2], n.management_ip[3],
-            n.port_vlan, txt(n.port_vlan_name.as_bytes()), n.max_frame_size, n.power_sourcing),
+            txt(n.port_description.as_bytes()), ip[0], ip[1], ip[2], ip[3],
+            n.port_vlan.unwrap_or(0), txt(n.port_vlan_name.as_bytes()), n.max_frame_size.unwrap_or(0), n.power_sourcing),
     }.unwrap();
     s
 }

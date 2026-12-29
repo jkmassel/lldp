@@ -9,9 +9,8 @@
 //! - call [`Agent::poll`] on every pass of the main loop, or every few hundred milliseconds;
 //! - when `poll` returns `true`, build a frame with [`lldp_wire::Builder`], using [`Config::ttl`]
 //!   as its time to live, and send it;
-//! - call [`Agent::link_up`] each time the link comes up;
-//! - before stopping, send a frame with a time to live of 0, so that the neighbours forget this
-//!   device at once. It may hold nothing but the chassis ID, the port ID and the time to live.
+//! - before stopping, send the frame that [`lldp_wire::Builder::shutdown`] writes, so that the
+//!   neighbours forget this device at once.
 //!
 //! The caller also supplies the time, in milliseconds since some fixed moment. It must never go
 //! backwards.
@@ -35,8 +34,9 @@
 //!   device is not added, only counted ([`Stats::drops`]). The devices already in the table stay.
 //!   Only `poll` deletes old entries, and they take up room until it does.
 //! - **The link** (9.1.6, Figure 9-2): while it is down, entries stay until they age out. When it
-//!   comes up, [`Agent::link_up`] clears the table, restores the transmit credit and makes a frame
-//!   due at once.
+//!   comes up, the devices heard before are deleted, the transmit credit is restored and a frame is
+//!   due at once. [`Agent::poll`] sees this from the [`Link`] you pass. If the link can go down and
+//!   come up between two polls, call [`Agent::link_up`].
 //! - **Sending** (9.2.5, Figure 9-3): a frame is due
 //!   - every 30 s (`msgTxInterval`);
 //!   - at once when the caller's own information changes ([`Agent::local_changed`], 9.1.1 c));
@@ -52,7 +52,7 @@
 //! # When a frame is due
 //!
 //! ```text
-//! link_up()          ─┐
+//! the link comes up  ─┐
 //! local_changed()    ─┼─> at the next poll ──────────┐
 //! a new neighbour    ─┘   (and 3 more, 1 s apart,    │
 //!                          for a new neighbour)      ├─> link up and credit left? ─> poll() = true
@@ -136,14 +136,26 @@ impl Default for Config {
 pub struct Entry {
     /// What its last frame said.
     pub neighbor: Neighbor,
-    /// The VLAN its port was last said to be in, or 0 if it has never said. A frame without a
+    /// The VLAN its port was last said to be in, or `None` if it has never said. A frame without a
     /// Port VLAN ID TLV doesn't erase it, so a move to another VLAN is still seen afterwards.
-    pub port_vlan: u16,
+    pub port_vlan: Option<u16>,
     /// When it was first heard, in the caller's milliseconds.
     pub first_heard_ms: u64,
     /// When the entry expires, in the caller's milliseconds. The next [`Agent::poll`] after this
     /// deletes it.
     pub expires_ms: u64,
+}
+
+/// The state of the link, for [`Agent::poll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// The link is down.
+    Down,
+    /// The link is up, and a frame can be sent now.
+    Up,
+    /// The link is up, but a frame can't be sent now, because the send queue is full, for example.
+    /// A frame that is due waits, and old neighbours are still deleted.
+    Busy,
 }
 
 /// What [`Agent::receive`] did with a frame.
@@ -207,9 +219,10 @@ pub struct Agent<const N: usize> {
     /// Whether a frame is due at the next poll, whatever the interval: the link came up, the
     /// caller's information changed, or a fast start began.
     now: bool,
-    fast: u32,     // frames of a fast start still to go
-    credit: u32,   // frames that may go out right now
-    credit_s: u64, // the second credit was last earned in
+    fast: u32,            // frames of a fast start still to go
+    credit: u32,          // frames that may go out right now
+    credit_s: u64,        // the second credit was last earned in
+    down_ms: Option<u64>, // when a poll first said the link was down, if it hasn't come up since
 }
 
 impl<const N: usize> Agent<N> {
@@ -233,6 +246,7 @@ impl<const N: usize> Agent<N> {
             fast: 0,
             credit: config.credit_max,
             credit_s: 0,
+            down_ms: None,
         }
     }
 
@@ -258,12 +272,36 @@ impl<const N: usize> Agent<N> {
         self.table.first().is_none_or(Option::is_none)
     }
 
-    /// Call this each time the link comes up (9.1.6). It clears the table, because the devices
-    /// heard before may no longer be there. It also restores the transmit credit and makes a frame
-    /// due at the next poll.
+    /// The link has come up (9.1.6). This clears the table, because the devices heard before may no
+    /// longer be there. It also restores the transmit credit and makes a frame due at the next poll.
+    ///
+    /// [`Agent::poll`] does the same when it is told [`Link::Down`] and then [`Link::Up`]. Call this
+    /// only if the link may go down and come up again between two polls. Call it before passing on
+    /// the frames received since.
     pub fn link_up(&mut self) {
         self.table = [None; N];
         (self.sent_ms, self.now, self.fast, self.credit) = (None, true, 0, self.config.credit_max);
+        self.down_ms = None;
+    }
+
+    /// The link has come up after it was down from `down_ms`: do what [`Agent::link_up`] does, but
+    /// keep the devices heard since then, because they are on the new link.
+    fn came_up(&mut self, down_ms: u64) {
+        let mut at = 0;
+        while let Some(Some(e)) = self.table.get(at) {
+            let heard_ms = e
+                .expires_ms
+                .saturating_sub(u64::from(e.neighbor.ttl) * 1000);
+            if heard_ms <= down_ms {
+                self.remove(at);
+            } else {
+                at += 1;
+            }
+        }
+        if self.is_empty() {
+            self.fast = 0;
+        }
+        (self.sent_ms, self.now, self.credit) = (None, true, self.config.credit_max);
     }
 
     /// Call this when the caller's own information changes, such as its address or the link's
@@ -310,15 +348,14 @@ impl<const N: usize> Agent<N> {
                 let Some(Some(e)) = self.table.get_mut(at) else {
                     return Received::Refreshed;
                 };
-                let vlan_moved =
-                    new.port_vlan != 0 && e.port_vlan != 0 && new.port_vlan != e.port_vlan;
+                let vlan_moved = new.port_vlan.is_some()
+                    && e.port_vlan.is_some()
+                    && new.port_vlan != e.port_vlan;
                 // compare everything except the time to live
                 let mut was = e.neighbor;
                 was.ttl = new.ttl;
                 let same = was == new;
-                if new.port_vlan != 0 {
-                    e.port_vlan = new.port_vlan;
-                }
+                e.port_vlan = new.port_vlan.or(e.port_vlan);
                 (e.neighbor, e.expires_ms) = (new, expires_ms);
                 if same {
                     Received::Refreshed
@@ -354,10 +391,15 @@ impl<const N: usize> Agent<N> {
     /// Delete the entries whose time to live has run out, and return whether to send a frame now.
     /// If this returns `true`, send one: the agent has already counted it as sent.
     ///
-    /// `link_up` says whether a frame can be sent now. While it is `false`, this returns `false`,
-    /// and a frame that is due stays due. Passing `true` doesn't tell the agent that the link has
-    /// just come up: call [`Agent::link_up`] for that.
-    pub fn poll(&mut self, now_ms: u64, link_up: bool) -> bool {
+    /// This returns `true` only for [`Link::Up`]. Otherwise a frame that is due stays due. When the
+    /// link comes up after [`Link::Down`], the devices heard before it went down are deleted, the
+    /// transmit credit is restored, and a frame is due at once.
+    pub fn poll(&mut self, now_ms: u64, link: Link) -> bool {
+        if link == Link::Down {
+            self.down_ms.get_or_insert(now_ms);
+        } else if let Some(down_ms) = self.down_ms.take() {
+            self.came_up(down_ms);
+        }
         // delete the expired entries (9.2.7.5: rxInfoAge)
         let mut at = 0;
         while let Some(slot) = self.table.get(at) {
@@ -389,7 +431,7 @@ impl<const N: usize> Agent<N> {
             || self
                 .sent_ms
                 .is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
-        if !(due && link_up && self.credit > 0) {
+        if !(due && link == Link::Up && self.credit > 0) {
             return false;
         }
         self.credit -= 1;

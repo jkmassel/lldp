@@ -97,14 +97,14 @@ management address (8.5.9.4).
 | --- | --- | --- |
 | 7.4 a), 9.2.5.9 | An agent takes only frames addressed to its own LLDP address | Frames to any other destination are counted and dropped |
 | 9.2.5.7, 9.2.5.22 | 30 s interval, TTL 121 s | As required |
-| 9.1.1 c) | Transmit at once on a local change | When the caller calls `local_changed` or `link_up` |
+| 9.1.1 c) | Transmit at once on a local change | When the caller calls `local_changed`, and when the link comes up |
 | Figure 9-3, 9.2.5.18, 9.2.5.19 | A new neighbour starts four transmissions one second apart, the first at once | As required. Another new neighbour during the four doesn't restart the count |
-| Figure 9-3, 9.2.5.16, 9.2.5.17 | A credit of at most five frames, refilled one a second | As required. `link_up` restores it to five |
+| Figure 9-3, 9.2.5.16, 9.2.5.17 | A credit of at most five frames, refilled one a second | As required. It is five again when the link comes up |
 | 9.1.5, 9.2.7.5 | A neighbour's information is replaced whole by each LLDPDU and aged out after its TTL | As required |
 | 8.5.4 b) | A TTL of zero deletes the neighbour | As required |
-| 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required. The caller calls `link_up` when the port comes back |
+| 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required, except that a device heard on the new link before the agent is told the link is up is kept |
 | 9.1.4 | Too many neighbours: the choice of what to discard is the implementation's | `Agent<N>` keeps `N`. When the table is full, a new device is not added, only counted |
-| 9.2.5 | `adminStatus`, `reinitDelay` | Not implemented: the agent always sends and receives. To stop, the caller sends a frame with a TTL of zero and stops polling |
+| 9.2.5 | `adminStatus`, `reinitDelay` | Not implemented: the agent always sends and receives. To stop, the caller sends the frame that `Builder::shutdown` writes and stops polling |
 | 9.2.5.21 | `tooManyNeighborsTimer` | Not implemented: a device that was not added because the table was full is added the next time it is heard, if there is room by then |
 
 To compare neighbours, `lldp-wire` has two functions that the standard doesn't define:

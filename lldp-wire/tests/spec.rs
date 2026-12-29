@@ -97,9 +97,7 @@ fn built(add: impl FnOnce(&mut Builder)) -> Result<Vec<u8>, Error> {
     Ok(buf[..len].to_vec())
 }
 fn mandatory(b: &mut Builder) {
-    b.chassis_mac(SRC)
-        .port_id(PortIdSubtype::LocallyAssigned, b"1")
-        .ttl(120);
+    b.chassis_mac(SRC).port_id(PortId::Local(b"1")).ttl(120);
 }
 
 // ---- Clause 7: addressing ----
@@ -126,7 +124,7 @@ fn c7_1_the_group_addresses_are_those_of_table_7_1() {
         let mut buf = [0u8; 64];
         let len = Builder::new_to(&mut buf, dst, SRC)
             .chassis_mac(SRC)
-            .port_id(PortIdSubtype::LocallyAssigned, b"1")
+            .port_id(PortId::Local(b"1"))
             .ttl(120)
             .finish()
             .unwrap();
@@ -314,14 +312,17 @@ fn c8_1_multi_octet_numbers_are_most_significant_octet_first() {
         matches!(nth(&f, 4), Ok(Tlv::ManagementAddress(m)) if m.interface_number == 0x0102_0304)
     );
     let n = Neighbor::parse(&f).unwrap();
-    assert_eq!((n.port_vlan, n.max_frame_size), (0x0102, 0x05EE));
+    assert_eq!(
+        (n.port_vlan, n.max_frame_size),
+        (Some(0x0102), Some(0x05EE))
+    );
     let b = built(|b| {
         b.chassis_mac(SRC)
-            .port_id(PortIdSubtype::LocallyAssigned, b"1")
+            .port_id(PortId::Local(b"1"))
             .ttl(0x0102)
             .tlv(7, &[&[0x01, 0x02, 0x01, 0x02]])
             .management_ipv4([10, 0, 0, 1], 0x0102_0304)
-            .port_vlan_id(0x0102)
+            .port_vlan_id(VlanId::new(0x0102))
             .max_frame_size(0x05EE);
     })
     .unwrap();
@@ -400,17 +401,13 @@ fn c8_2_a_the_three_mandatory_tlvs_come_first_and_in_order() {
     // and the builder refuses to finish a frame that breaks the rule
     assert_eq!(
         built(|b| {
-            b.port_id(PortIdSubtype::LocallyAssigned, b"1")
-                .chassis_mac(SRC)
-                .ttl(120);
+            b.port_id(PortId::Local(b"1")).chassis_mac(SRC).ttl(120);
         }),
         Err(Error::MissingMandatory)
     );
     assert_eq!(
         built(|b| {
-            b.chassis_mac(SRC)
-                .ttl(120)
-                .port_id(PortIdSubtype::LocallyAssigned, b"1");
+            b.chassis_mac(SRC).ttl(120).port_id(PortId::Local(b"1"));
         }),
         Err(Error::MissingMandatory)
     );
@@ -418,15 +415,14 @@ fn c8_2_a_the_three_mandatory_tlvs_come_first_and_in_order() {
         built(|b| {
             b.system_name(b"sw")
                 .chassis_mac(SRC)
-                .port_id(PortIdSubtype::LocallyAssigned, b"1")
+                .port_id(PortId::Local(b"1"))
                 .ttl(120);
         }),
         Err(Error::MissingMandatory)
     );
     assert_eq!(
         built(|b| {
-            b.chassis_mac(SRC)
-                .port_id(PortIdSubtype::LocallyAssigned, b"1");
+            b.chassis_mac(SRC).port_id(PortId::Local(b"1"));
         }),
         Err(Error::MissingMandatory)
     );
@@ -454,7 +450,7 @@ fn c8_2_b_optional_tlvs_may_come_in_any_order() {
             want.max_frame_size,
             want.power_sourcing
         ),
-        ("sw", [10, 0, 0, 1], 21, 1518, true)
+        ("sw", Some([10, 0, 0, 1]), Some(21), Some(1518), true)
     );
     let mut o = opt.to_vec();
     for _ in 0..opt.len() {
@@ -479,7 +475,7 @@ fn c8_2_b_a_vlan_name_ahead_of_the_port_vlan_id_is_still_matched_to_it() {
     let a = Neighbor::parse(&lldpdu(&[pvid.clone(), name.clone()])).unwrap();
     assert_eq!(
         (a.port_vlan, text(a.port_vlan_name.as_bytes())),
-        (21, "control")
+        (Some(21), "control")
     );
     assert_eq!(Neighbor::parse(&lldpdu(&[name, pvid])).unwrap(), a);
 }
@@ -579,7 +575,7 @@ fn c8_5_tlvs_an_lldpdu_may_hold_only_once_are_not_built_twice() {
     assert!(
         built(|b| {
             mandatory(b);
-            b.port_id(PortIdSubtype::LocallyAssigned, b"2");
+            b.port_id(PortId::Local(b"2"));
         })
         .is_err()
     );
@@ -771,8 +767,8 @@ fn c9_2_7_7_1_a_b_chassis_and_port_id_strings_are_2_to_256_octets() {
 #[test]
 fn c8_5_2_c8_5_3_the_builder_writes_ids_of_1_to_255_octets() {
     let f = built(|b| {
-        b.chassis_id(ChassisIdSubtype::LocallyAssigned, b"box")
-            .port_id(PortIdSubtype::InterfaceName, b"eth0")
+        b.chassis_id(ChassisId::Local(b"box"))
+            .port_id(PortId::InterfaceName(b"eth0"))
             .ttl(120);
     })
     .unwrap();
@@ -784,24 +780,22 @@ fn c8_5_2_c8_5_3_the_builder_writes_ids_of_1_to_255_octets() {
     ); // Figures 8-4, 8-5
     assert_eq!(
         built(|b| {
-            b.chassis_id(ChassisIdSubtype::LocallyAssigned, b"")
-                .port_id(PortIdSubtype::LocallyAssigned, b"1")
+            b.chassis_id(ChassisId::Local(b""))
+                .port_id(PortId::Local(b"1"))
                 .ttl(120);
         }),
         Err(Error::MissingMandatory)
     );
     assert_eq!(
         built(|b| {
-            b.chassis_mac(SRC)
-                .port_id(PortIdSubtype::LocallyAssigned, b"")
-                .ttl(120);
+            b.chassis_mac(SRC).port_id(PortId::Local(b"")).ttl(120);
         }),
         Err(Error::MissingMandatory)
     );
     // longer input is cut to the 255 the TLV can hold
     let f = built(|b| {
-        b.chassis_id(ChassisIdSubtype::LocallyAssigned, &[b'c'; 300])
-            .port_id(PortIdSubtype::LocallyAssigned, &[b'p'; 300])
+        b.chassis_id(ChassisId::Local(&[b'c'; 300]))
+            .port_id(PortId::Local(&[b'p'; 300]))
             .ttl(120);
     })
     .unwrap();
@@ -865,20 +859,8 @@ fn c8_5_2_2_c8_5_3_2_id_subtypes_are_numbered_differently_for_chassis_and_port()
         ttl(120),
         end(),
     ]);
-    assert_eq!(
-        nth(&f, 0),
-        Ok(Tlv::ChassisId(ChassisId {
-            subtype: ChassisIdSubtype::MacAddress,
-            value: &mac
-        }))
-    );
-    assert_eq!(
-        nth(&f, 1),
-        Ok(Tlv::PortId(PortId {
-            subtype: PortIdSubtype::InterfaceName,
-            value: b"e0"
-        }))
-    );
+    assert_eq!(nth(&f, 0), Ok(Tlv::ChassisId(ChassisId::Mac(mac))));
+    assert_eq!(nth(&f, 1), Ok(Tlv::PortId(PortId::InterfaceName(b"e0"))));
 }
 
 #[test]
@@ -911,6 +893,58 @@ fn c9_2_7_7_1_the_msap_identifier_is_the_whole_chassis_id_and_port_id() {
     let other_port = Neighbor::parse(&frame(&[id(1, b'a'), id(2, b'b'), ttl(120), end()])).unwrap();
     assert!(a.same_port(&a));
     assert!(!a.same_port(&other_chassis) && !a.same_port(&other_port));
+}
+
+#[test]
+fn c8_5_2_c8_5_3_every_id_a_frame_can_hold_is_read_and_written_back_the_same() {
+    // every subtype, with IDs around the lengths of a MAC address and of a network address after
+    // its family number
+    for subtype in 0..=255u8 {
+        for len in [1usize, 3, 5, 6, 7, 16, 17, 18, 255] {
+            for family in [0u8, 1, 2, 6, 255] {
+                let value: Vec<u8> = [family].into_iter().chain(1..=255).take(len).collect();
+                let id = [&[subtype][..], &value].concat();
+                let f = frame(&[tlv(1, &id), tlv(2, &id), ttl(120), end()]);
+                let (Ok(Tlv::ChassisId(c)), Ok(Tlv::PortId(p))) = (nth(&f, 0), nth(&f, 1)) else {
+                    panic!("{id:02x?}");
+                };
+                assert_eq!(
+                    (c.subtype().number(), p.subtype().number()),
+                    (subtype, subtype)
+                );
+                let g = built(|b| {
+                    b.chassis_id(c).port_id(p).ttl(120);
+                })
+                .unwrap();
+                assert_eq!(g[14..f.len()], f[14..], "{id:02x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn c8_5_2_2_an_address_of_the_wrong_length_is_not_an_address() {
+    let id = |subtype: u8, value: &[u8]| {
+        let v = [&[subtype][..], value].concat();
+        let f = frame(&[tlv(1, &v), port(), ttl(120), end()]);
+        let Ok(Tlv::ChassisId(id)) = nth(&f, 0) else {
+            panic!("{v:02x?}");
+        };
+        format!("{id:?}")
+    };
+    assert_eq!(id(4, &[1, 2, 3, 4, 5, 6]), "Mac([1, 2, 3, 4, 5, 6])");
+    assert_eq!(id(5, &[1, 192, 0, 2, 1]), "Ipv4([192, 0, 2, 1])");
+    assert!(id(5, &[&[2][..], &[0; 16]].concat()).starts_with("Ipv6("));
+    for (subtype, value) in [
+        (4u8, &[1u8, 2, 3][..]),
+        (4, &[1, 2, 3, 4, 5, 6, 7]),
+        (5, &[1, 192, 0, 2]),
+        (5, &[2, 0]),
+        (5, &[6, 1, 2, 3, 4, 5, 6]),
+        (0, b"x"),
+    ] {
+        assert!(id(subtype, value).starts_with("Other {"), "{value:02x?}");
+    }
 }
 
 // ---- 8.5.4, 9.2.5 and 9.2.7.7.1 c): Time To Live ----
@@ -962,9 +996,7 @@ fn c9_2_7_7_1_c_the_ttl_is_the_first_two_octets_of_a_string_of_two_or_more() {
 fn c8_5_4_1_the_ttl_is_any_value_from_0_to_65535() {
     for s in [0u16, 1, 120, 121, 65535] {
         let f = built(|b| {
-            b.chassis_mac(SRC)
-                .port_id(PortIdSubtype::LocallyAssigned, b"1")
-                .ttl(s);
+            b.chassis_mac(SRC).port_id(PortId::Local(b"1")).ttl(s);
         })
         .unwrap();
         assert_eq!(&f[27..31], &[0x06, 2, (s >> 8) as u8, s as u8]); // Figure 8-6: type 3, length 2
@@ -1029,6 +1061,32 @@ fn c9_2_7_3_a_shutdown_lldpdu_is_the_mandatory_tlvs_with_a_ttl_of_zero() {
 }
 
 #[test]
+fn c9_2_7_3_the_shutdown_frame_cancels_the_device_that_announced_itself() {
+    let (chassis, port) = (ChassisId::Local(b"box"), PortId::InterfaceName(b"eth0"));
+    let announced = built(|b| {
+        b.chassis_id(chassis)
+            .port_id(port)
+            .ttl(120)
+            .system_name(b"sw");
+    })
+    .unwrap();
+    let mut buf = [0xAA; 60];
+    let len = Builder::shutdown(&mut buf, SRC, chassis, port).unwrap();
+    let (was, now) = (
+        Neighbor::parse(&announced).unwrap(),
+        Neighbor::parse(&buf[..len]).unwrap(),
+    );
+    assert!(now.same_port(&was) && now.ttl == 0);
+    assert_eq!(buf[..6], NEAREST_BRIDGE);
+    Builder::shutdown_to(&mut buf, NEAREST_CUSTOMER_BRIDGE, SRC, chassis, port).unwrap();
+    assert_eq!(buf[..6], NEAREST_CUSTOMER_BRIDGE);
+    assert_eq!(
+        Builder::shutdown(&mut buf[..59], SRC, chassis, port),
+        Err(Error::NoSpace)
+    );
+}
+
+#[test]
 fn c9_2_7_3_a_shutdown_lldpdu_with_optional_tlvs_is_not_built() {
     assert!(
         built(|b| {
@@ -1038,7 +1096,10 @@ fn c9_2_7_3_a_shutdown_lldpdu_with_optional_tlvs_is_not_built() {
     );
     assert!(
         built(|b| {
-            b.chassis_mac(SRC).port_mac(SRC).ttl(0).port_vlan_id(21);
+            b.chassis_mac(SRC)
+                .port_mac(SRC)
+                .ttl(0)
+                .port_vlan_id(VlanId::new(21));
         })
         .is_err()
     );
@@ -1252,7 +1313,10 @@ fn c9_2_7_7_2_c_a_tlv_in_error_is_discarded_and_the_rest_of_the_lldpdu_kept() {
         org(DOT1, 2, &[0x06, 0x0F, 0xFF]),
     ] {
         let n = Neighbor::parse(&lldpdu(&[tlv(5, b"sw"), bad, org(DOT1, 1, &[0, 21])])).unwrap();
-        assert_eq!((text(n.system_name.as_bytes()), n.port_vlan), ("sw", 21));
+        assert_eq!(
+            (text(n.system_name.as_bytes()), n.port_vlan),
+            ("sw", Some(21))
+        );
     }
 }
 
@@ -1335,9 +1399,9 @@ fn c9_2_7_7_2_d_a_tlv_longer_than_its_format_allows_is_discarded() {
             n.port_description.is_empty()
                 && n.system_name.is_empty()
                 && n.system_description.is_empty()
-                && n.management_ip == [0; 4]
+                && n.management_ip.is_none()
         );
-        assert_eq!(n.port_vlan, 21); // the next TLV is found by the length
+        assert_eq!(n.port_vlan, Some(21)); // the next TLV is found by the length
     }
 }
 
@@ -1431,7 +1495,10 @@ fn c8_5_9_management_address_fields_and_their_bounds() {
         .collect();
     assert_eq!(lens, [9, 167]); // the shortest and the longest
     // 8.5.9.9 b): several may be sent; the digest takes the first IPv4 one
-    assert_eq!(Neighbor::parse(&f).unwrap().management_ip, [192, 0, 2, 10]);
+    assert_eq!(
+        Neighbor::parse(&f).unwrap().management_ip,
+        Some([192, 0, 2, 10])
+    );
     // out of bounds: no address after the subtype, no address string at all, a string length
     // or an OID length that runs past the TLV, an address string over 32 octets
     for bad in [
@@ -1475,7 +1542,7 @@ fn c8_5_9_9_f_a_management_address_tlv_of_the_wrong_length_ends_processing() {
         Ok(Tlv::ManagementAddress(_))
     ));
     if let Ok(n) = Neighbor::parse(&lldpdu(&[tlv(4, b"port 1"), wrong, tlv(5, b"sw")])) {
-        assert_eq!(n.management_ip, [0; 4]);
+        assert_eq!(n.management_ip, None);
         assert!(n.system_name.is_empty(), "the TLV after it was processed");
     }
 }
@@ -1505,7 +1572,7 @@ fn c8_5_9_the_builder_writes_an_ipv4_management_address_with_an_ifindex_and_no_o
     assert!(
         matches!(nth(&f, 3), Ok(Tlv::ManagementAddress(a)) if a.family == AddressFamily::All802 && a.address == SRC && a.interface_number == 1)
     );
-    assert_eq!(Neighbor::parse(&f).unwrap().management_ip, [0; 4]);
+    assert_eq!(Neighbor::parse(&f).unwrap().management_ip, None);
 }
 
 // ---- 8.6 and 9.2.7.7.1 f), g): organisationally specific and reserved TLVs ----
@@ -1623,11 +1690,29 @@ fn q_d2_1_port_vlan_id() {
     assert_eq!(org_of(DOT1, 1, &[0, 0]), OrgTlv::PortVlanId(0)); // D.2.1.1: not known, or not supported
     let f = built(|b| {
         mandatory(b);
-        b.port_vlan_id(21);
+        b.port_vlan_id(VlanId::new(21));
     })
     .unwrap();
     assert_eq!(&f[31..39], &[0xFE, 6, 0x00, 0x80, 0xC2, 1, 0x00, 0x15]); // Figure D-1
-    assert_eq!(Neighbor::parse(&f).unwrap().port_vlan, 21);
+    assert_eq!(Neighbor::parse(&f).unwrap().port_vlan, Some(21));
+}
+
+#[test]
+fn q_d2_1_a_vlan_id_is_1_to_4094_and_none_is_sent_as_0() {
+    for vlan in 0..=u16::MAX {
+        let id = VlanId::new(vlan);
+        assert_eq!(
+            id.map(VlanId::get),
+            (1..=4094).contains(&vlan).then_some(vlan)
+        );
+    }
+    let f = built(|b| {
+        mandatory(b);
+        b.port_vlan_id(None);
+    })
+    .unwrap();
+    assert_eq!(&f[31..39], &[0xFE, 6, 0x00, 0x80, 0xC2, 1, 0, 0]);
+    assert_eq!(Neighbor::parse(&f).unwrap().port_vlan, None);
 }
 
 #[test]
@@ -1637,7 +1722,10 @@ fn q_d2_1_a_port_vlan_id_that_no_port_may_have_is_reported_as_sent() {
     // reported as sent.
     assert_eq!(org_of(DOT1, 1, &[0x0F, 0xFF]), OrgTlv::PortVlanId(4095));
     let n = Neighbor::parse(&lldpdu(&[org(DOT1, 1, &[0x0F, 0xFF]), tlv(5, b"sw")])).unwrap();
-    assert_eq!((n.port_vlan, text(n.system_name.as_bytes())), (4095, "sw"));
+    assert_eq!(
+        (n.port_vlan, text(n.system_name.as_bytes())),
+        (Some(4095), "sw")
+    );
 }
 
 #[test]
@@ -1730,7 +1818,7 @@ fn q_d2_3_vlan_name() {
     let n = Neighbor::parse(&f).unwrap();
     assert_eq!(
         (n.port_vlan, n.port_vlan_name.as_bytes()),
-        (4094, &name[..])
+        (Some(4094), &name[..])
     ); // the longest name fits the digest
     assert_eq!(VLAN_NAME_LEN, 32);
     // D.2.3.5: several may be sent, each for a different VLAN; the digest names the port's own
@@ -1757,7 +1845,10 @@ fn q_d2_3_a_vlan_name_over_32_octets_is_discarded() {
     ]))
     .expect("the LLDPDU itself is kept");
     assert!(n.port_vlan_name.is_empty());
-    assert_eq!((n.port_vlan, text(n.system_name.as_bytes())), (21, "sw"));
+    assert_eq!(
+        (n.port_vlan, text(n.system_name.as_bytes())),
+        (Some(21), "sw")
+    );
 }
 
 #[test]
@@ -1840,15 +1931,19 @@ fn e79_3_1_mac_phy_configuration_status() {
         }
     ); // 79.3.1.3's example
     // Table 79-2: bit 0 = supported, bit 1 = enabled (this clause numbers bits from 0)
-    for (supported, enabled, want) in [
-        (false, false, 0u8),
-        (true, false, 1),
-        (false, true, 2),
-        (true, true, 3),
+    // enabled but not supported (2) can be received, but not built with `mac_phy`
+    assert!(matches!(
+        org_of(DOT3, 1, &[2, 0x6C, 0x00, 0x00, 0x10]),
+        OrgTlv::MacPhy { autoneg: 2, .. }
+    ));
+    for (autoneg, want) in [
+        (AutoNeg::Unsupported, 0u8),
+        (AutoNeg::Disabled, 1),
+        (AutoNeg::Enabled, 3),
     ] {
         let f = built(|b| {
             mandatory(b);
-            b.mac_phy(supported, enabled, 0x6C00, MauType::Base100TxFull);
+            b.mac_phy(autoneg, 0x6C00, MauType::Base100TxFull);
         })
         .unwrap();
         assert_eq!(
@@ -1976,7 +2071,7 @@ fn e79_3_4_maximum_frame_size() {
     })
     .unwrap();
     assert_eq!(&f[31..39], &[0xFE, 6, 0x00, 0x12, 0x0F, 4, 0x05, 0xF2]); // Figure 79-5
-    assert_eq!(Neighbor::parse(&f).unwrap().max_frame_size, 1522);
+    assert_eq!(Neighbor::parse(&f).unwrap().max_frame_size, Some(1522));
 }
 
 #[test]
@@ -1988,7 +2083,7 @@ fn e79_3_4_a_frame_size_the_standard_does_not_list_is_reported_as_sent() {
         let n = Neighbor::parse(&lldpdu(&[org(DOT3, 4, &bytes), tlv(5, b"sw")])).unwrap();
         assert_eq!(
             (n.max_frame_size, text(n.system_name.as_bytes())),
-            (size, "sw")
+            ((size != 0).then_some(size), "sw")
         );
     }
 }
@@ -2086,6 +2181,6 @@ fn octets_beyond_the_fields_a_receiver_knows_are_ignored_in_organizationally_spe
             text(n.port_vlan_name.as_bytes()),
             n.max_frame_size
         ),
-        ("sw", 21, "av", 1518)
+        ("sw", Some(21), "av", Some(1518))
     );
 }

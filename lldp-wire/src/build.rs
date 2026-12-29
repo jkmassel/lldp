@@ -1,7 +1,7 @@
 //! Writing a frame.
 use crate::{
-    AddressFamily, ChassisIdSubtype, Error, Frame, InterfaceNumbering, MauType, PortIdSubtype,
-    Supported, Tlv, autoneg, capability, dot1, dot3, kind, oui,
+    AddressFamily, AutoNeg, ChassisId, Error, Frame, InterfaceNumbering, MauType, PortId,
+    Supported, Tlv, VlanId, capability, dot1, dot3, kind, oui,
 };
 use crate::{ETHERTYPE, HEADER_LEN, MAX_LLDPDU_LEN, MIN_FRAME_LEN, NEAREST_BRIDGE};
 
@@ -38,6 +38,38 @@ impl<'a> Builder<'a> {
         b.put(&ETHERTYPE);
         b
     }
+    /// Write the frame a device sends before it stops, and return its length. It tells the other end
+    /// to forget the device now. `chassis` and `port` must be the ones in its other frames.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`finish`](Builder::finish).
+    pub fn shutdown(
+        buf: &mut [u8],
+        source: [u8; 6],
+        chassis: ChassisId,
+        port: PortId,
+    ) -> Result<usize, Error> {
+        Self::shutdown_to(buf, NEAREST_BRIDGE, source, chassis, port)
+    }
+    /// The same, to another destination.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`finish`](Builder::finish).
+    pub fn shutdown_to(
+        buf: &mut [u8],
+        destination: [u8; 6],
+        source: [u8; 6],
+        chassis: ChassisId,
+        port: PortId,
+    ) -> Result<usize, Error> {
+        Builder::new_to(buf, destination, source)
+            .chassis_id(chassis)
+            .port_id(port)
+            .ttl(0)
+            .finish()
+    }
     fn put(&mut self, s: &[u8]) {
         match self
             .buf
@@ -70,30 +102,27 @@ impl<'a> Builder<'a> {
         self.tlv(kind, &[&s[..s.len().min(255)]])
     }
 
-    /// Chassis ID: which device this is. An `id` over 255 bytes is cut.
-    pub fn chassis_id(&mut self, subtype: ChassisIdSubtype, id: &[u8]) -> &mut Self {
-        self.tlv(
-            kind::CHASSIS_ID,
-            &[&[subtype.number()], &id[..id.len().min(255)]],
-        )
+    fn id(&mut self, kind: u8, subtype: u8, (family, value): (&[u8], &[u8])) -> &mut Self {
+        self.tlv(kind, &[&[subtype], family, &value[..value.len().min(255)]])
+    }
+    /// Chassis ID: which device this is. An ID over 255 bytes is cut.
+    pub fn chassis_id(&mut self, id: ChassisId) -> &mut Self {
+        self.id(kind::CHASSIS_ID, id.subtype().number(), id.parts())
     }
     /// Chassis ID, as a MAC address.
     pub fn chassis_mac(&mut self, mac: [u8; 6]) -> &mut Self {
-        self.chassis_id(ChassisIdSubtype::MacAddress, &mac)
+        self.chassis_id(ChassisId::Mac(mac))
     }
-    /// Port ID: which of the device's ports this is. An `id` over 255 bytes is cut.
-    pub fn port_id(&mut self, subtype: PortIdSubtype, id: &[u8]) -> &mut Self {
-        self.tlv(
-            kind::PORT_ID,
-            &[&[subtype.number()], &id[..id.len().min(255)]],
-        )
+    /// Port ID: which of the device's ports this is. An ID over 255 bytes is cut.
+    pub fn port_id(&mut self, id: PortId) -> &mut Self {
+        self.id(kind::PORT_ID, id.subtype().number(), id.parts())
     }
     /// Port ID, as a MAC address.
     pub fn port_mac(&mut self, mac: [u8; 6]) -> &mut Self {
-        self.port_id(PortIdSubtype::MacAddress, &mac)
+        self.port_id(PortId::Mac(mac))
     }
-    /// Seconds the receiver should keep this information; 0 tells it to forget us now, and
-    /// then no optional TLV may follow.
+    /// Seconds the receiver should keep this information; 0 tells it to forget us now:
+    /// use [`shutdown`](Builder::shutdown) for that, because no optional TLV may follow.
     pub fn ttl(&mut self, seconds: u16) -> &mut Self {
         self.tlv(kind::TTL, &[&seconds.to_be_bytes()])
     }
@@ -179,30 +208,21 @@ impl<'a> Builder<'a> {
     pub fn org(&mut self, oui: [u8; 3], subtype: u8, data: &[u8]) -> &mut Self {
         self.tlv(kind::ORG, &[&oui, &[subtype], data])
     }
-    /// IEEE 802.1 Port VLAN ID.
-    pub fn port_vlan_id(&mut self, vlan: u16) -> &mut Self {
+    /// IEEE 802.1 Port VLAN ID: the VLAN of frames without a VLAN tag. `None` says that the port has
+    /// none.
+    pub fn port_vlan_id(&mut self, vlan: Option<VlanId>) -> &mut Self {
+        let vlan = vlan.map_or(0, VlanId::get);
         self.org(oui::IEEE_8021, dot1::PORT_VLAN_ID, &vlan.to_be_bytes())
     }
     /// IEEE 802.3 MAC/PHY configuration/status: whether the PHY negotiates, what it
     /// advertises (bits from [`crate::pmd`]), and the mode the link is in.
-    pub fn mac_phy(
-        &mut self,
-        autoneg_supported: bool,
-        autoneg_enabled: bool,
-        pmd_caps: u16,
-        mau_type: MauType,
-    ) -> &mut Self {
-        let negotiation = if autoneg_supported {
-            autoneg::SUPPORTED
-        } else {
-            0
-        } | if autoneg_enabled { autoneg::ENABLED } else { 0 };
+    pub fn mac_phy(&mut self, autoneg: AutoNeg, pmd_caps: u16, mau_type: MauType) -> &mut Self {
         let c = pmd_caps.to_be_bytes();
         let m = mau_type.number().to_be_bytes();
         self.org(
             oui::IEEE_8023,
             dot3::MAC_PHY,
-            &[negotiation, c[0], c[1], m[0], m[1]],
+            &[autoneg.bits(), c[0], c[1], m[0], m[1]],
         )
     }
     /// IEEE 802.3 Maximum Frame Size.

@@ -285,6 +285,45 @@ pub mod dot3 {
     pub const MAX_FRAME_SIZE: u8 = 4;
 }
 
+/// A VLAN number that a port can be in: 1 to 4094.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord, Hash)]
+pub struct VlanId(u16);
+impl VlanId {
+    /// `None` if `vlan` is 0 or over 4094.
+    pub const fn new(vlan: u16) -> Option<Self> {
+        if vlan >= 1 && vlan <= 4094 {
+            Some(VlanId(vlan))
+        } else {
+            None
+        }
+    }
+    /// The number.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// Whether a port negotiates its speed and duplex with the other end.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum AutoNeg {
+    /// The port can't.
+    Unsupported,
+    /// It can, but this is turned off.
+    Disabled,
+    /// It can, and does.
+    Enabled,
+}
+impl AutoNeg {
+    /// Its bits in a frame, from [`autoneg`].
+    pub fn bits(self) -> u8 {
+        match self {
+            Self::Unsupported => 0,
+            Self::Disabled => autoneg::SUPPORTED,
+            Self::Enabled => autoneg::SUPPORTED | autoneg::ENABLED,
+        }
+    }
+}
+
 /// Something a device can do (Table 8-4), for [`Builder::capabilities`](crate::Builder::capabilities).
 ///
 /// "Station only" is not here, because it can't be combined with the others: use

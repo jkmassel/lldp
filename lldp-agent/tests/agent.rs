@@ -1,6 +1,6 @@
 //! Tests of the agent, one rule at a time. Frames are built byte by byte, and each test sets the
 //! clock itself. A test's name starts with its clause, if there is one (`c9_1_5` is clause 9.1.5).
-use lldp_agent::{Agent, Config, Received};
+use lldp_agent::{Agent, Config, Link, Received};
 
 const GROUP: [u8; 6] = lldp_agent::lldp_wire::NEAREST_BRIDGE;
 const SWITCH: [u8; 6] = [0x54, 0x07, 0x7D, 0xC0, 0xDE, 0x9D];
@@ -59,7 +59,7 @@ fn ports<const N: usize>(a: &Agent<N>) -> Vec<String> {
 fn sends<const N: usize>(a: &mut Agent<N>, from: u64, ms: u64) -> Vec<u64> {
     (from..from + ms)
         .step_by(10)
-        .filter(|&t| a.poll(t, true))
+        .filter(|&t| a.poll(t, Link::Up))
         .collect()
 }
 
@@ -142,7 +142,7 @@ fn a_port_vlan_that_changes_is_a_move_and_one_left_out_is_not() {
             a.neighbors().next().unwrap().neighbor.port_vlan,
             a.neighbors().next().unwrap().port_vlan
         ),
-        (0, 7),
+        (None, Some(7)),
         "as sent, and as last known"
     );
     // ...and a later move is still noticed: the next VLAN is compared with the last one known
@@ -161,16 +161,16 @@ fn a_port_vlan_that_changes_is_a_move_and_one_left_out_is_not() {
 fn c9_2_7_5_an_entry_ages_out_when_its_time_to_live_runs_out() {
     let mut a = agent();
     a.receive(&switch(b"0/34", None), 3000); // good for 120 s from 3 s
-    a.poll(122_999, true);
+    a.poll(122_999, Link::Up);
     assert_eq!(a.len(), 1, "gone early");
-    a.poll(123_000, true);
+    a.poll(123_000, Link::Up);
     assert_eq!((a.len(), a.stats().ageouts), (0, 1));
     // each frame starts its time to live again
     a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 200_000);
     a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 205_000);
-    a.poll(214_999, true);
+    a.poll(214_999, Link::Up);
     assert_eq!(a.len(), 1);
-    a.poll(215_000, true);
+    a.poll(215_000, Link::Up);
     assert!(a.is_empty());
     // and heard after that, it is new: the table has forgotten it
     assert_eq!(
@@ -270,7 +270,7 @@ fn c9_2_7_7_a_frame_the_standard_refuses_leaves_the_table_alone() {
             a.neighbors().next().unwrap().port_vlan,
             a.stats().frames_in_errors
         ),
-        (5, 2)
+        (Some(5), 2)
     );
 }
 
@@ -285,9 +285,9 @@ fn c9_2_5_7_a_frame_every_thirty_seconds() {
 fn c9_1_6_nothing_goes_out_over_a_link_that_is_down_and_the_table_stands_until_it_ages() {
     let mut a = agent();
     a.receive(&switch(b"0/34", None), 0);
-    assert!(!(0..40_000).step_by(10).any(|t| a.poll(t, false)));
+    assert!(!(0..40_000).step_by(10).any(|t| a.poll(t, Link::Down)));
     assert_eq!((a.stats().frames_out, a.len()), (0, 1));
-    a.poll(121_000, false);
+    a.poll(121_000, Link::Down);
     assert!(a.is_empty(), "aged out all the same");
 }
 
@@ -341,7 +341,7 @@ fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
     let mut out = vec![];
     for t in (0..10_000).step_by(10) {
         a.local_changed();
-        if a.poll(t, true) {
+        if a.poll(t, Link::Up) {
             out.push(t);
         }
     }
@@ -354,13 +354,13 @@ fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
     // when little is sent the credit comes back, but never to more than five
     let idle = (10_000..70_000)
         .step_by(10)
-        .filter(|&t| a.poll(t, true))
+        .filter(|&t| a.poll(t, Link::Up))
         .count();
     let burst = (70_000..70_050)
         .step_by(10)
         .filter(|&t| {
             a.local_changed();
-            a.poll(t, true)
+            a.poll(t, Link::Up)
         })
         .count();
     assert_eq!((idle, burst), (2, 5));
@@ -368,20 +368,20 @@ fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
     let mut b = agent();
     for t in 0..5 {
         b.local_changed();
-        b.poll(t, true);
+        b.poll(t, Link::Up);
     }
     assert!(
         !{
             b.local_changed();
-            b.poll(5, true)
+            b.poll(5, Link::Up)
         },
         "spent"
     );
-    b.poll(9_000, true);
+    b.poll(9_000, Link::Up);
     let again = (0..6)
         .filter(|_| {
             b.local_changed();
-            b.poll(9_001, true)
+            b.poll(9_001, Link::Up)
         })
         .count();
     assert_eq!(
@@ -415,7 +415,7 @@ fn c9_2_5_16_the_link_coming_up_restores_the_transmit_credit() {
         (0..10)
             .filter(|&t| {
                 a.local_changed();
-                a.poll(t, true)
+                a.poll(t, Link::Up)
             })
             .count()
     };
@@ -423,4 +423,61 @@ fn c9_2_5_16_the_link_coming_up_restores_the_transmit_credit() {
     assert_eq!(burst(&mut a), 0, "none left");
     a.link_up();
     assert_eq!(burst(&mut a), 5, "restored");
+}
+
+#[test]
+fn c9_1_6_poll_sees_the_link_come_up_and_forgets_who_was_on_the_old_one() {
+    let mut a = agent();
+    a.receive(&switch(b"old", None), 0);
+    let announced = sends(&mut a, 0, 5000).len() as u32;
+    assert!(!a.poll(6000, Link::Down));
+    assert_eq!(a.len(), 1, "the entry stays while the link is down");
+    assert!(a.poll(7000, Link::Up), "a frame is due at once");
+    assert!(a.is_empty());
+    assert_eq!(a.stats().frames_out, announced + 1);
+    assert_eq!(sends(&mut a, 7010, 40_000), [37_000], "and no fast start");
+}
+
+#[test]
+fn c9_1_6_a_neighbour_heard_on_the_new_link_before_the_poll_that_sees_it_is_kept() {
+    let mut a = agent();
+    a.receive(&switch(b"old", None), 0);
+    a.poll(1000, Link::Down);
+    a.poll(1500, Link::Down);
+    a.receive(&switch(b"new", None), 2000);
+    assert!(a.poll(2000, Link::Up));
+    assert_eq!(ports(&a), ["new"]);
+    // its fast start: three more, a second apart
+    assert_eq!(sends(&mut a, 2010, 10_000), [3000, 4000, 5000]);
+
+    // the same with link_up, called before the frame is passed on
+    a.poll(20_000, Link::Down);
+    a.link_up();
+    a.receive(&switch(b"newer", None), 20_500);
+    a.poll(20_500, Link::Up);
+    assert_eq!(ports(&a), ["newer"]);
+}
+
+#[test]
+fn a_link_that_is_up_from_the_start_or_only_busy_clears_nothing() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 0);
+    // busy: nothing goes out, the frame stays due, and the table ages
+    assert!(!a.poll(0, Link::Busy));
+    assert_eq!((a.len(), a.stats().frames_out), (1, 0));
+    assert!(a.poll(10, Link::Up));
+    assert!(!a.poll(20, Link::Busy));
+    assert_eq!(a.len(), 1);
+    a.poll(200_000, Link::Busy);
+    assert_eq!((a.len(), a.stats().ageouts), (0, 1));
+}
+
+#[test]
+fn a_link_that_comes_up_busy_has_come_up() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 0);
+    a.poll(100, Link::Down);
+    assert!(!a.poll(200, Link::Busy));
+    assert!(a.is_empty());
+    assert!(a.poll(300, Link::Up), "due since it came up");
 }

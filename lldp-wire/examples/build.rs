@@ -1,7 +1,9 @@
 //! Build the frame a device announces itself with, and the one it sends before it stops.
 //!
 //!     cargo run -p lldp-wire --example build
-use lldp_wire::{Builder, DEFAULT_TTL_S, Error, MauType, Neighbor, pmd};
+use lldp_wire::{
+    AutoNeg, Builder, ChassisId, DEFAULT_TTL_S, Error, MauType, Neighbor, PortId, pmd,
+};
 
 const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 
@@ -16,24 +18,13 @@ fn announcement(buf: &mut [u8]) -> Result<usize, Error> {
         .station_only()
         .management_ipv4([192, 0, 2, 53], 1)
         .mac_phy(
-            true,
-            true,
+            AutoNeg::Enabled,
             pmd::BASE_100TX | pmd::BASE_100TX_FULL,
             MauType::Base100TxFull,
         );
     // the calls above return no errors: `finish` checks the frame, and reports a buffer that is
     // too small
     frame.finish()
-}
-
-/// Tells the other end to forget this device now. It has the same chassis and port ID as the
-/// announcement, a time to live of 0, and nothing else: `finish` refuses any other TLV.
-fn shutdown(buf: &mut [u8]) -> Result<usize, Error> {
-    Builder::new(buf, MAC)
-        .chassis_mac(MAC)
-        .port_mac(MAC)
-        .ttl(0)
-        .finish()
 }
 
 fn main() {
@@ -43,10 +34,13 @@ fn main() {
     println!("announcement: {frame:02x?}");
     assert_eq!(
         Neighbor::parse(frame).unwrap().management_ip,
-        [192, 0, 2, 53]
+        Some([192, 0, 2, 53])
     );
 
-    let len = shutdown(&mut buf).expect("fits, and follows the standard's rules");
+    // before the device stops: this tells the other end to forget it now. The IDs are the ones in
+    // the announcement.
+    let len = Builder::shutdown(&mut buf, MAC, ChassisId::Mac(MAC), PortId::Mac(MAC))
+        .expect("fits, and follows the standard's rules");
     println!("shutdown: {:02x?}", &buf[..len]);
 
     // if the buffer is too small you get an error, never part of a frame

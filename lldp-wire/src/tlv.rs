@@ -4,23 +4,168 @@ use crate::{
     dot1, dot3, kind, oui, protocol_vlan,
 };
 
-/// A Chassis ID: a subtype saying what kind of identifier it is, and the identifier.
+/// Which device sent a frame (Chassis ID, Table 8-2).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct ChassisId<'a> {
+pub enum ChassisId<'a> {
+    /// `entPhysicalAlias` of a chassis.
+    Component(&'a [u8]),
+    /// `ifAlias`.
+    InterfaceAlias(&'a [u8]),
+    /// `entPhysicalAlias` of a port or backplane.
+    PortComponent(&'a [u8]),
+    /// `ifName`, such as `eth0`.
+    InterfaceName(&'a [u8]),
+    /// Whatever the sender chose.
+    Local(&'a [u8]),
+    /// A MAC address.
+    Mac([u8; 6]),
+    /// An IPv4 address.
+    Ipv4([u8; 4]),
+    /// An IPv6 address.
+    Ipv6([u8; 16]),
+    /// Anything else, as it is in the frame: a subtype without a name here, another kind of network
+    /// address (its family number first), or an address of the wrong length.
+    Other {
+        /// What kind of identifier it is.
+        subtype: ChassisIdSubtype,
+        /// The identifier, without its subtype.
+        value: &'a [u8],
+    },
+}
+impl<'a> ChassisId<'a> {
     /// What kind of identifier it is.
-    pub subtype: ChassisIdSubtype,
-    /// The identifier, without its subtype.
-    pub value: &'a [u8],
+    pub fn subtype(&self) -> ChassisIdSubtype {
+        match *self {
+            Self::Component(_) => ChassisIdSubtype::ChassisComponent,
+            Self::InterfaceAlias(_) => ChassisIdSubtype::InterfaceAlias,
+            Self::PortComponent(_) => ChassisIdSubtype::PortComponent,
+            Self::InterfaceName(_) => ChassisIdSubtype::InterfaceName,
+            Self::Local(_) => ChassisIdSubtype::LocallyAssigned,
+            Self::Mac(_) => ChassisIdSubtype::MacAddress,
+            Self::Ipv4(_) | Self::Ipv6(_) => ChassisIdSubtype::NetworkAddress,
+            Self::Other { subtype, .. } => subtype,
+        }
+    }
+    fn from_value(subtype: ChassisIdSubtype, value: &'a [u8]) -> Self {
+        let other = Self::Other { subtype, value };
+        match subtype {
+            ChassisIdSubtype::ChassisComponent => Self::Component(value),
+            ChassisIdSubtype::InterfaceAlias => Self::InterfaceAlias(value),
+            ChassisIdSubtype::PortComponent => Self::PortComponent(value),
+            ChassisIdSubtype::InterfaceName => Self::InterfaceName(value),
+            ChassisIdSubtype::LocallyAssigned => Self::Local(value),
+            ChassisIdSubtype::MacAddress => value.try_into().map_or(other, Self::Mac),
+            ChassisIdSubtype::NetworkAddress => match network_address(value) {
+                Some(Network::V4(ip)) => Self::Ipv4(ip),
+                Some(Network::V6(ip)) => Self::Ipv6(ip),
+                None => other,
+            },
+            ChassisIdSubtype::Other(_) => other,
+        }
+    }
+    /// What goes in the frame after the subtype: a network address's family, and the rest.
+    pub(crate) fn parts(&self) -> (&'static [u8], &[u8]) {
+        match self {
+            Self::Component(value)
+            | Self::InterfaceAlias(value)
+            | Self::PortComponent(value)
+            | Self::InterfaceName(value)
+            | Self::Local(value)
+            | Self::Other { value, .. } => (&[], value),
+            Self::Mac(mac) => (&[], mac),
+            Self::Ipv4(ip) => (&[1], ip),
+            Self::Ipv6(ip) => (&[2], ip),
+        }
+    }
 }
 
-/// A Port ID: a subtype saying what kind of identifier it is, and the identifier. The subtypes are
-/// numbered differently from the Chassis ID's.
+/// Which of the device's ports a frame was sent from (Port ID, Table 8-3).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct PortId<'a> {
+pub enum PortId<'a> {
+    /// `ifAlias`.
+    InterfaceAlias(&'a [u8]),
+    /// `entPhysicalAlias` of a port or backplane.
+    PortComponent(&'a [u8]),
+    /// `ifName`, such as `eth0`.
+    InterfaceName(&'a [u8]),
+    /// A DHCP relay agent's circuit ID, as in RFC 3046.
+    AgentCircuitId(&'a [u8]),
+    /// Whatever the sender chose.
+    Local(&'a [u8]),
+    /// A MAC address.
+    Mac([u8; 6]),
+    /// An IPv4 address.
+    Ipv4([u8; 4]),
+    /// An IPv6 address.
+    Ipv6([u8; 16]),
+    /// Anything else, as it is in the frame: a subtype without a name here, another kind of network
+    /// address (its family number first), or an address of the wrong length.
+    Other {
+        /// What kind of identifier it is.
+        subtype: PortIdSubtype,
+        /// The identifier, without its subtype.
+        value: &'a [u8],
+    },
+}
+impl<'a> PortId<'a> {
     /// What kind of identifier it is.
-    pub subtype: PortIdSubtype,
-    /// The identifier, without its subtype.
-    pub value: &'a [u8],
+    pub fn subtype(&self) -> PortIdSubtype {
+        match *self {
+            Self::InterfaceAlias(_) => PortIdSubtype::InterfaceAlias,
+            Self::PortComponent(_) => PortIdSubtype::PortComponent,
+            Self::InterfaceName(_) => PortIdSubtype::InterfaceName,
+            Self::AgentCircuitId(_) => PortIdSubtype::AgentCircuitId,
+            Self::Local(_) => PortIdSubtype::LocallyAssigned,
+            Self::Mac(_) => PortIdSubtype::MacAddress,
+            Self::Ipv4(_) | Self::Ipv6(_) => PortIdSubtype::NetworkAddress,
+            Self::Other { subtype, .. } => subtype,
+        }
+    }
+    fn from_value(subtype: PortIdSubtype, value: &'a [u8]) -> Self {
+        let other = Self::Other { subtype, value };
+        match subtype {
+            PortIdSubtype::InterfaceAlias => Self::InterfaceAlias(value),
+            PortIdSubtype::PortComponent => Self::PortComponent(value),
+            PortIdSubtype::InterfaceName => Self::InterfaceName(value),
+            PortIdSubtype::AgentCircuitId => Self::AgentCircuitId(value),
+            PortIdSubtype::LocallyAssigned => Self::Local(value),
+            PortIdSubtype::MacAddress => value.try_into().map_or(other, Self::Mac),
+            PortIdSubtype::NetworkAddress => match network_address(value) {
+                Some(Network::V4(ip)) => Self::Ipv4(ip),
+                Some(Network::V6(ip)) => Self::Ipv6(ip),
+                None => other,
+            },
+            PortIdSubtype::Other(_) => other,
+        }
+    }
+    /// What goes in the frame after the subtype: a network address's family, and the rest.
+    pub(crate) fn parts(&self) -> (&'static [u8], &[u8]) {
+        match self {
+            Self::InterfaceAlias(value)
+            | Self::PortComponent(value)
+            | Self::InterfaceName(value)
+            | Self::AgentCircuitId(value)
+            | Self::Local(value)
+            | Self::Other { value, .. } => (&[], value),
+            Self::Mac(mac) => (&[], mac),
+            Self::Ipv4(ip) => (&[1], ip),
+            Self::Ipv6(ip) => (&[2], ip),
+        }
+    }
+}
+
+enum Network {
+    V4([u8; 4]),
+    V6([u8; 16]),
+}
+/// A network address in an ID: its family number, then the address.
+fn network_address(value: &[u8]) -> Option<Network> {
+    let (&family, address) = value.split_first()?;
+    match AddressFamily::from_number(family) {
+        AddressFamily::Ipv4 => address.try_into().ok().map(Network::V4),
+        AddressFamily::Ipv6 => address.try_into().ok().map(Network::V6),
+        _ => None,
+    }
 }
 
 /// A Management Address TLV.
@@ -192,19 +337,19 @@ impl<'a> RawTlv<'a> {
                 if !(2..=256).contains(&v.len()) {
                     return bad;
                 }
-                Tlv::ChassisId(ChassisId {
-                    subtype: ChassisIdSubtype::from_number(v[0]),
-                    value: &v[1..],
-                })
+                Tlv::ChassisId(ChassisId::from_value(
+                    ChassisIdSubtype::from_number(v[0]),
+                    &v[1..],
+                ))
             }
             kind::PORT_ID => {
                 if !(2..=256).contains(&v.len()) {
                     return bad;
                 }
-                Tlv::PortId(PortId {
-                    subtype: PortIdSubtype::from_number(v[0]),
-                    value: &v[1..],
-                })
+                Tlv::PortId(PortId::from_value(
+                    PortIdSubtype::from_number(v[0]),
+                    &v[1..],
+                ))
             }
             kind::TTL => {
                 if v.len() < 2 {
