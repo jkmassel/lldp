@@ -148,12 +148,14 @@ impl<'a> Builder<'a> {
     /// # let mut frame = Builder::new(&mut buf, mac);
     /// # frame.chassis_mac(mac).port_mac(mac).ttl(120);
     /// // a switch that can also route, with routing turned off
-    /// frame.capabilities(&[Enabled(Bridge), Disabled(Router)]);
+    /// frame.capabilities([Enabled(Bridge), Disabled(Router)]);
     /// # frame.finish().unwrap();
     /// ```
     ///
-    /// If a capability is listed as both, it is sent as enabled.
-    pub fn capabilities(&mut self, list: &[Supported]) -> &mut Self {
+    /// If a capability is listed as both, it is sent as enabled. To send bits as they are, such as
+    /// ones received from another device, use [`tlv`](Builder::tlv) with
+    /// [`kind::CAPABILITIES`](crate::kind::CAPABILITIES).
+    pub fn capabilities(&mut self, list: impl IntoIterator<Item = Supported>) -> &mut Self {
         let (mut supported, mut enabled) = (0, 0);
         for item in list {
             match item {
@@ -208,11 +210,17 @@ impl<'a> Builder<'a> {
     pub fn org(&mut self, oui: [u8; 3], subtype: u8, data: &[u8]) -> &mut Self {
         self.tlv(kind::ORG, &[&oui, &[subtype], data])
     }
-    /// IEEE 802.1 Port VLAN ID: the VLAN of frames without a VLAN tag. `None` says that the port has
-    /// none.
-    pub fn port_vlan_id(&mut self, vlan: Option<VlanId>) -> &mut Self {
-        let vlan = vlan.map_or(0, VlanId::get);
-        self.org(oui::IEEE_8021, dot1::PORT_VLAN_ID, &vlan.to_be_bytes())
+    /// IEEE 802.1 Port VLAN ID: the VLAN of frames without a VLAN tag.
+    pub fn port_vlan_id(&mut self, vlan: VlanId) -> &mut Self {
+        self.org(
+            oui::IEEE_8021,
+            dot1::PORT_VLAN_ID,
+            &vlan.get().to_be_bytes(),
+        )
+    }
+    /// IEEE 802.1 Port VLAN ID, saying that the port has none.
+    pub fn no_port_vlan_id(&mut self) -> &mut Self {
+        self.org(oui::IEEE_8021, dot1::PORT_VLAN_ID, &[0, 0])
     }
     /// IEEE 802.3 MAC/PHY configuration/status: whether the PHY negotiates, what it
     /// advertises (bits from [`crate::pmd`]), and the mode the link is in.
@@ -230,6 +238,26 @@ impl<'a> Builder<'a> {
         self.org(oui::IEEE_8023, dot3::MAX_FRAME_SIZE, &bytes.to_be_bytes())
     }
 
+    /// Finish the frame without checking its TLVs, and return its length. Use this to test how other
+    /// software handles a bad frame. For anything else, use [`finish`](Builder::finish).
+    ///
+    /// # Errors
+    ///
+    /// `NoSpace`, as for `finish`.
+    pub fn finish_unchecked(&mut self) -> Result<usize, Error> {
+        self.tlv(kind::END, &[]);
+        if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
+            return Err(Error::NoSpace);
+        }
+        while !self.overflow && self.len < MIN_FRAME_LEN {
+            self.put(&[0]);
+        }
+        if self.overflow {
+            return Err(Error::NoSpace);
+        }
+        Ok(self.len)
+    }
+
     /// Finish the frame and return its length. Add nothing after this: receivers stop reading at
     /// the End TLV.
     ///
@@ -244,20 +272,11 @@ impl<'a> Builder<'a> {
     /// - `ShutdownNotEmpty`: a time-to-live of 0 followed by another TLV;
     /// - `BadTlv`: a TLV added with [`tlv`](Builder::tlv) or [`org`](Builder::org) is too
     ///   short for its type, or holds a management address of a length the standard doesn't allow;
-    /// - `InvalidTlv`: a TLV added with one of those two contradicts itself or is too long for its
-    ///   type (a name over 255 octets, for example);
+    /// - `InvalidTlv`: a TLV added with one of those two contradicts itself, is too long for its
+    ///   type (a name over 255 octets, for example), or holds a value the standard doesn't allow;
     /// - `BadLength`: a Management Address TLV added with `tlv` has octets left over.
     pub fn finish(&mut self) -> Result<usize, Error> {
-        self.tlv(kind::END, &[]);
-        if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
-            return Err(Error::NoSpace);
-        }
-        while !self.overflow && self.len < MIN_FRAME_LEN {
-            self.put(&[0]);
-        }
-        if self.overflow {
-            return Err(Error::NoSpace);
-        }
+        self.finish_unchecked()?;
         let frame = Frame::new(self.buf.get(..self.len).unwrap_or_default())?;
         let ttl = frame.validate()?;
         // What validation on receipt doesn't refuse: TLVs that a receiver discards, TLVs the

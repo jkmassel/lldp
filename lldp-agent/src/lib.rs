@@ -146,10 +146,20 @@ pub struct Entry {
     pub expires_ms: u64,
 }
 
+impl Entry {
+    /// When its last frame came.
+    fn heard_ms(&self) -> u64 {
+        self.expires_ms
+            .saturating_sub(u64::from(self.neighbor.ttl) * 1000)
+    }
+}
+
 /// The state of the link, for [`Agent::poll`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
-    /// The link is down.
+    /// The link is down. Before saying so, pass on the frames received before it went down: a device
+    /// heard after this counts as heard on the new link. If only the send queue is full, use
+    /// [`Link::Busy`].
     Down,
     /// The link is up, and a frame can be sent now.
     Up,
@@ -275,9 +285,10 @@ impl<const N: usize> Agent<N> {
     /// The link has come up (9.1.6). This clears the table, because the devices heard before may no
     /// longer be there. It also restores the transmit credit and makes a frame due at the next poll.
     ///
-    /// [`Agent::poll`] does the same when it is told [`Link::Down`] and then [`Link::Up`]. Call this
-    /// only if the link may go down and come up again between two polls. Call it before passing on
-    /// the frames received since.
+    /// [`Agent::poll`] does this when it is told [`Link::Down`] and then [`Link::Up`], except that it
+    /// keeps the devices heard in between. Call this only if the link may go down and come up again
+    /// between two polls. Call it before the next poll, and before passing on the frames received
+    /// since.
     pub fn link_up(&mut self) {
         self.table = [None; N];
         (self.sent_ms, self.now, self.fast, self.credit) = (None, true, 0, self.config.credit_max);
@@ -285,23 +296,20 @@ impl<const N: usize> Agent<N> {
     }
 
     /// The link has come up after it was down from `down_ms`: do what [`Agent::link_up`] does, but
-    /// keep the devices heard since then, because they are on the new link.
+    /// keep the devices heard since then, because they are on the new link. A fast start for them is
+    /// kept too: [`Agent::poll`] ended the old one when the link went down.
     fn came_up(&mut self, down_ms: u64) {
-        let mut at = 0;
-        while let Some(Some(e)) = self.table.get(at) {
-            let heard_ms = e
-                .expires_ms
-                .saturating_sub(u64::from(e.neighbor.ttl) * 1000);
-            if heard_ms <= down_ms {
-                self.remove(at);
-            } else {
-                at += 1;
-            }
-        }
-        if self.is_empty() {
-            self.fast = 0;
+        while let Some(at) = self.heard_by(down_ms) {
+            self.remove(at);
         }
         (self.sent_ms, self.now, self.credit) = (None, true, self.config.credit_max);
+    }
+
+    /// The place of a device not heard since `ms`, if there is one.
+    fn heard_by(&self, ms: u64) -> Option<usize> {
+        self.table
+            .iter()
+            .position(|e| e.is_some_and(|e| e.heard_ms() <= ms))
     }
 
     /// Call this when the caller's own information changes, such as its address or the link's
@@ -333,10 +341,28 @@ impl<const N: usize> Agent<N> {
         };
         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
         let expires_ms = now_ms.saturating_add(u64::from(new.ttl) * 1000);
-        let at = self
+        let mut at = self
             .table
             .iter()
             .position(|e| e.is_some_and(|e| e.neighbor.same_port(&new)));
+        // a frame that came after the link went down is from the new link: what was heard on the old
+        // one says nothing about this device, and makes room for it
+        if let Some(down_ms) = self.down_ms.filter(|ms| now_ms > *ms)
+            && new.ttl != 0
+        {
+            let old = match at {
+                Some(at) => {
+                    let entry = self.table.get(at).copied().flatten();
+                    entry.filter(|e| e.heard_ms() <= down_ms).map(|_| at)
+                }
+                None if self.len() == N => self.heard_by(down_ms),
+                None => None,
+            };
+            if let Some(old) = old {
+                self.remove(old);
+                at = None;
+            }
+        }
         match (at, new.ttl) {
             (Some(at), 0) => {
                 self.remove(at);
@@ -396,7 +422,9 @@ impl<const N: usize> Agent<N> {
     /// transmit credit is restored, and a frame is due at once.
     pub fn poll(&mut self, now_ms: u64, link: Link) -> bool {
         if link == Link::Down {
-            self.down_ms.get_or_insert(now_ms);
+            if self.down_ms.is_none() {
+                (self.down_ms, self.fast) = (Some(now_ms), 0);
+            }
         } else if let Some(down_ms) = self.down_ms.take() {
             self.came_up(down_ms);
         }

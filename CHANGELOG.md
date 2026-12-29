@@ -4,27 +4,28 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 
 ## 0.2.0 (unreleased)
 
-- Examples for both crates, and one of `lldp-agent` beside smoltcp.
-- Documentation: where you would use the crates, the errors of each function that can fail, the
-  wire format, when a frame is due, how to stop, and where the crates
-  differ from the standard.
-- Tests: captures from Wireshark and Zeek, and more of tcpdump's. CI compares the parser with
-  tcpdump and exchanges frames with lldpd.
-
 - Breaking: `Builder::capabilities` takes a list of `Supported::Enabled(…)` and
   `Supported::Disabled(…)` instead of two numbers, so a capability can't be enabled without being
   supported.
 - Breaking: `Builder::chassis_id` and `port_id` take a `ChassisId` or `PortId`, such as
   `ChassisId::Mac(mac)`. These are now enums that hold the value, and decoded frames use them too.
-- Breaking: `Builder::mac_phy` takes an `AutoNeg` instead of two bools, and `port_vlan_id` takes an
-  `Option<VlanId>`.
+- Breaking: `Builder::mac_phy` takes an `AutoNeg` instead of two bools, and `port_vlan_id` takes a
+  `VlanId`. `no_port_vlan_id` says that the port has none.
 - Breaking: `Neighbor::port_vlan`, `management_ip` and `max_frame_size`, and the agent's
   `Entry::port_vlan`, are `Option`s instead of using 0 for "not known".
-- Breaking: `Agent::poll` takes a `Link` instead of a bool. It sees the link come up by itself, so
-  `link_up` is needed only if the link can go down and up between two polls.
+- Breaking: `Agent::poll` takes a `Link` instead of a bool. Where you passed `false` because the link
+  is down, pass `Link::Down`. Where only the send queue was full, pass `Link::Busy`: `Down` followed
+  by `Up` clears the table. `poll` sees the link come up by itself, so `link_up` is needed only if
+  the link can go down and up between two polls.
 - `Builder::shutdown` writes the frame a device sends before it stops.
 - Breaking: `Builder::finish` refuses a TLV that receivers would discard, with `InvalidTlv` or
-  `BadLength`.
+  `BadLength`. `finish_unchecked` builds such a frame on purpose, for tests.
+- Examples for both crates, and one of `lldp-agent` beside smoltcp.
+- Documentation: where you would use the crates, the errors of each function that can fail, the
+  wire format, when a frame is due, how to stop, and where the crates differ from
+  the standard.
+- Tests: captures from Wireshark and Zeek, and more of tcpdump's. CI compares the parser with
+  tcpdump and exchanges frames with lldpd.
 
 ## 0.1.0 (2026-12-29)
 

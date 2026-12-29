@@ -499,9 +499,9 @@ fn builder_edge_cases() {
         .chassis_id(ChassisId::Local(b"box"))
         .port_id(PortId::InterfaceName(b"eth0"))
         .ttl(60)
-        .port_vlan_id(VlanId::new(21))
+        .port_vlan_id(VlanId::new(21).unwrap())
         .max_frame_size(1522)
-        .capabilities(&[
+        .capabilities([
             Supported::Enabled(Capability::Bridge),
             Supported::Disabled(Capability::Router),
         ])

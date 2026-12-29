@@ -481,3 +481,77 @@ fn a_link_that_comes_up_busy_has_come_up() {
     assert!(a.is_empty());
     assert!(a.poll(300, Link::Up), "due since it came up");
 }
+
+#[test]
+fn c9_1_6_a_neighbour_heard_on_the_new_link_is_new_even_if_it_was_known() {
+    // the fast start on the old link finished, cut short, or not begun
+    for before in [&[0, 1000, 2000, 3000][..], &[0, 1000], &[]] {
+        for port in [&b"same"[..], b"other"] {
+            let mut a = agent();
+            a.receive(&switch(b"same", Some(5)), 0);
+            for &t in before {
+                assert!(a.poll(t, Link::Up));
+            }
+            a.poll(5000, Link::Down);
+            assert_eq!(a.receive(&switch(port, Some(7)), 8000), Received::Inserted);
+            assert_eq!(
+                sends(&mut a, 8000, 20_000),
+                [8000, 9000, 10_000, 11_000],
+                "{before:?} {port:?}"
+            );
+            assert_eq!(ports(&a), [std::str::from_utf8(port).unwrap()]);
+            assert_eq!(a.neighbors().next().unwrap().first_heard_ms, 8000);
+        }
+    }
+}
+
+#[test]
+fn c9_1_6_a_table_full_of_the_old_link_has_room_for_the_new_one() {
+    let mut a: Agent<1> = Agent::new(Config::DEFAULT);
+    a.receive(&switch(b"old", None), 0);
+    assert_eq!(a.receive(&switch(b"new", None), 1), Received::Dropped);
+    a.poll(1000, Link::Down);
+    assert_eq!(a.receive(&switch(b"new", None), 2000), Received::Inserted);
+    assert_eq!(a.receive(&switch(b"newer", None), 2001), Received::Dropped);
+    a.poll(3000, Link::Up);
+    assert_eq!(ports(&a), ["new"]);
+}
+
+#[test]
+fn c9_1_6_the_link_went_down_at_the_first_poll_that_said_so() {
+    // a frame passed on in the same millisecond is from the old link
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 1000);
+    a.poll(1000, Link::Down);
+    assert_eq!(a.receive(&switch(b"0/34", None), 1000), Received::Refreshed);
+    a.poll(2000, Link::Up);
+    assert!(a.is_empty());
+    // one that comes between two polls that say down is from the new one
+    a.poll(3000, Link::Down);
+    a.receive(&switch(b"0/34", None), 3500);
+    a.poll(4000, Link::Down);
+    a.poll(5000, Link::Up);
+    assert_eq!(a.len(), 1);
+    // link_up has seen the link come up: the next poll has nothing left to do
+    a.poll(6000, Link::Down);
+    a.link_up();
+    a.receive(&switch(b"0/34", None), 6000);
+    a.poll(6000, Link::Up);
+    assert_eq!(a.len(), 1);
+}
+
+#[test]
+fn c9_2_5_16_poll_restores_the_transmit_credit_when_the_link_comes_up() {
+    let mut a = agent();
+    let burst = |a: &mut Small| {
+        (0..10)
+            .filter(|&t| {
+                a.local_changed();
+                a.poll(t, Link::Up)
+            })
+            .count()
+    };
+    assert_eq!((burst(&mut a), burst(&mut a)), (5, 0));
+    a.poll(10, Link::Down);
+    assert_eq!(burst(&mut a), 5);
+}

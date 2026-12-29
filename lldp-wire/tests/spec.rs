@@ -322,7 +322,7 @@ fn c8_1_multi_octet_numbers_are_most_significant_octet_first() {
             .ttl(0x0102)
             .tlv(7, &[&[0x01, 0x02, 0x01, 0x02]])
             .management_ipv4([10, 0, 0, 1], 0x0102_0304)
-            .port_vlan_id(VlanId::new(0x0102))
+            .port_vlan_id(VlanId::new(0x0102).unwrap())
             .max_frame_size(0x05EE);
     })
     .unwrap();
@@ -935,6 +935,28 @@ fn c8_5_2_2_an_address_of_the_wrong_length_is_not_an_address() {
     assert_eq!(id(4, &[1, 2, 3, 4, 5, 6]), "Mac([1, 2, 3, 4, 5, 6])");
     assert_eq!(id(5, &[1, 192, 0, 2, 1]), "Ipv4([192, 0, 2, 1])");
     assert!(id(5, &[&[2][..], &[0; 16]].concat()).starts_with("Ipv6("));
+    for (subtype, name) in [
+        (1, "Component("),
+        (2, "InterfaceAlias("),
+        (3, "PortComponent("),
+        (6, "InterfaceName("),
+        (7, "Local("),
+    ] {
+        assert!(id(subtype, b"x").starts_with(name), "{name}");
+    }
+    let port_names = [
+        "InterfaceAlias(",
+        "PortComponent(",
+        "Other {",
+        "Other {",
+        "InterfaceName(",
+        "AgentCircuitId(",
+        "Local(",
+    ];
+    for (subtype, name) in (1..).zip(port_names) {
+        let id = PortId::new(PortIdSubtype::from_number(subtype), b"x");
+        assert!(format!("{id:?}").starts_with(name), "{name}");
+    }
     for (subtype, value) in [
         (4u8, &[1u8, 2, 3][..]),
         (4, &[1, 2, 3, 4, 5, 6, 7]),
@@ -1099,7 +1121,7 @@ fn c9_2_7_3_a_shutdown_lldpdu_with_optional_tlvs_is_not_built() {
             b.chassis_mac(SRC)
                 .port_mac(SRC)
                 .ttl(0)
-                .port_vlan_id(VlanId::new(21));
+                .port_vlan_id(VlanId::new(21).unwrap());
         })
         .is_err()
     );
@@ -1179,7 +1201,7 @@ fn c8_5_8_1_capability_bits_are_those_of_table_8_4() {
     // Figure 8-10: system capabilities, then enabled capabilities, two octets each
     let f = built(|b| {
         mandatory(b);
-        b.capabilities(&[
+        b.capabilities([
             Supported::Enabled(Capability::Bridge),
             Supported::Disabled(Capability::Router),
         ]);
@@ -1234,13 +1256,18 @@ fn c8_5_8_3_the_builder_enables_only_capabilities_the_system_has() {
     let all = [
         Other, Repeater, Bridge, WlanAp, Router, Telephone, Docsis, CVlan, SVlan, Tpmr,
     ];
+    // Table 8-4, but for bit 0x80: Station Only
+    assert_eq!(
+        all.map(Capability::bit),
+        [1, 2, 4, 8, 0x10, 0x20, 0x40, 0x100, 0x200, 0x400]
+    );
     let states = |c| [Supported::Enabled(c), Supported::Disabled(c)];
     // every list of two, the same capability twice and in both states included
     for a in all.into_iter().flat_map(states) {
         for b in all.into_iter().flat_map(states) {
             let f = built(|f| {
                 mandatory(f);
-                f.capabilities(&[a, b]);
+                f.capabilities([a, b]);
             })
             .unwrap();
             let Ok(Tlv::Capabilities { supported, enabled }) = nth(&f, 3) else {
@@ -1288,6 +1315,12 @@ fn c9_2_7_7_2_the_builder_refuses_a_tlv_that_receivers_discard() {
         let mut b = Builder::new(&mut buf, SRC);
         mandatory(&mut b);
         assert_eq!(b.tlv(kind, &[value]).finish(), Err(error), "{value:02x?}");
+        // it can still be built on purpose
+        let mut b = Builder::new(&mut buf, SRC);
+        mandatory(&mut b);
+        let len = b.tlv(kind, &[value]).finish_unchecked().unwrap();
+        assert_eq!(&buf[33..33 + value.len()], value);
+        assert!(len >= MIN_FRAME_LEN);
     }
     // a VLAN name of 33 octets
     let mut buf = [0; 600];
@@ -1548,6 +1581,20 @@ fn c8_5_9_9_f_a_management_address_tlv_of_the_wrong_length_ends_processing() {
 }
 
 #[test]
+fn a_management_address_of_0_0_0_0_is_passed_over() {
+    let f = built(|b| {
+        mandatory(b);
+        b.management_ipv4([0; 4], 1)
+            .management_ipv4([10, 0, 0, 1], 1);
+    })
+    .unwrap();
+    assert_eq!(
+        Neighbor::parse(&f).unwrap().management_ip,
+        Some([10, 0, 0, 1])
+    );
+}
+
+#[test]
 fn c8_5_9_the_builder_writes_an_ipv4_management_address_with_an_ifindex_and_no_oid() {
     let f = built(|b| {
         mandatory(b);
@@ -1690,7 +1737,7 @@ fn q_d2_1_port_vlan_id() {
     assert_eq!(org_of(DOT1, 1, &[0, 0]), OrgTlv::PortVlanId(0)); // D.2.1.1: not known, or not supported
     let f = built(|b| {
         mandatory(b);
-        b.port_vlan_id(VlanId::new(21));
+        b.port_vlan_id(VlanId::new(21).unwrap());
     })
     .unwrap();
     assert_eq!(&f[31..39], &[0xFE, 6, 0x00, 0x80, 0xC2, 1, 0x00, 0x15]); // Figure D-1
@@ -1708,7 +1755,7 @@ fn q_d2_1_a_vlan_id_is_1_to_4094_and_none_is_sent_as_0() {
     }
     let f = built(|b| {
         mandatory(b);
-        b.port_vlan_id(None);
+        b.no_port_vlan_id();
     })
     .unwrap();
     assert_eq!(&f[31..39], &[0xFE, 6, 0x00, 0x80, 0xC2, 1, 0, 0]);

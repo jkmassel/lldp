@@ -46,7 +46,10 @@ impl<'a> ChassisId<'a> {
             Self::Other { subtype, .. } => subtype,
         }
     }
-    fn from_value(subtype: ChassisIdSubtype, value: &'a [u8]) -> Self {
+    /// An ID from its subtype and bytes, as they are in a frame. This picks the variant that fits, so
+    /// a MAC address of 6 bytes becomes `Mac`. To get the bytes back from a received frame, use
+    /// [`RawTlv::value`]: the subtype comes first, then the ID.
+    pub fn new(subtype: ChassisIdSubtype, value: &'a [u8]) -> Self {
         let other = Self::Other { subtype, value };
         match subtype {
             ChassisIdSubtype::ChassisComponent => Self::Component(value),
@@ -121,7 +124,10 @@ impl<'a> PortId<'a> {
             Self::Other { subtype, .. } => subtype,
         }
     }
-    fn from_value(subtype: PortIdSubtype, value: &'a [u8]) -> Self {
+    /// An ID from its subtype and bytes, as they are in a frame. This picks the variant that fits, so
+    /// a MAC address of 6 bytes becomes `Mac`. To get the bytes back from a received frame, use
+    /// [`RawTlv::value`]: the subtype comes first, then the ID.
+    pub fn new(subtype: PortIdSubtype, value: &'a [u8]) -> Self {
         let other = Self::Other { subtype, value };
         match subtype {
             PortIdSubtype::InterfaceAlias => Self::InterfaceAlias(value),
@@ -337,19 +343,13 @@ impl<'a> RawTlv<'a> {
                 if !(2..=256).contains(&v.len()) {
                     return bad;
                 }
-                Tlv::ChassisId(ChassisId::from_value(
-                    ChassisIdSubtype::from_number(v[0]),
-                    &v[1..],
-                ))
+                Tlv::ChassisId(ChassisId::new(ChassisIdSubtype::from_number(v[0]), &v[1..]))
             }
             kind::PORT_ID => {
                 if !(2..=256).contains(&v.len()) {
                     return bad;
                 }
-                Tlv::PortId(PortId::from_value(
-                    PortIdSubtype::from_number(v[0]),
-                    &v[1..],
-                ))
+                Tlv::PortId(PortId::new(PortIdSubtype::from_number(v[0]), &v[1..]))
             }
             kind::TTL => {
                 if v.len() < 2 {

@@ -315,7 +315,7 @@ pub enum AutoNeg {
 }
 impl AutoNeg {
     /// Its bits in a frame, from [`autoneg`].
-    pub fn bits(self) -> u8 {
+    pub const fn bits(self) -> u8 {
         match self {
             Self::Unsupported => 0,
             Self::Disabled => autoneg::SUPPORTED,
@@ -353,7 +353,7 @@ pub enum Capability {
 }
 impl Capability {
     /// Its bit in a received frame, from [`capability`].
-    pub fn bit(self) -> u16 {
+    pub const fn bit(self) -> u16 {
         match self {
             Self::Other => capability::OTHER,
             Self::Repeater => capability::REPEATER,

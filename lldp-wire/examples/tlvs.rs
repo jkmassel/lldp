@@ -42,12 +42,14 @@ fn print_tlvs(bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+const VLAN: VlanId = VlanId::new(20).unwrap();
+
 fn main() {
     let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x10];
     let mut buf = [0; 256];
     let mut b = Builder::new(&mut buf, mac);
     b.chassis_mac(mac).port_mac(mac).ttl(120);
-    b.system_name(b"SWITCH-1").port_vlan_id(VlanId::new(20));
+    b.system_name(b"SWITCH-1").port_vlan_id(VLAN);
     b.mac_phy(AutoNeg::Enabled, 0, MauType::Base1000TFull);
     b.org([0x00, 0x00, 0x5E], 1, b"a vendor's own");
     let len = b.finish().unwrap();

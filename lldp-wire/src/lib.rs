@@ -136,7 +136,8 @@ pub enum Error {
     /// inside it, or it holds a chassis ID, port ID or management address of a length the standard
     /// doesn't allow. On receipt this invalidates the whole frame (9.2.7.7.2 b).
     BadTlv(u8),
-    /// A TLV contradicts itself or is longer than its format allows. Examples are an enabled
+    /// A TLV contradicts itself, is longer than its format allows, or holds a value the standard
+    /// doesn't allow. Examples are an enabled
     /// capability that the system doesn't have, and text over 255 octets. On receipt only this TLV
     /// is discarded (9.2.7.7.2 c, d). [`Builder::finish`] refuses to build one.
     InvalidTlv(u8),

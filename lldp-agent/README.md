@@ -35,7 +35,7 @@ fn on_frame(agent: &mut Agent<8>, frame: &[u8], now_ms: u64) {
 
 /// Call this on every pass of the main loop, or every few hundred milliseconds. Keep calling it
 /// with `Link::Down` while the link is down: old neighbours are removed, and the agent starts again
-/// when the link comes up.
+/// when the link comes up. If only the send queue is full, use `Link::Busy`.
 fn on_tick(agent: &mut Agent<8>, now_ms: u64, link: Link, send: impl FnOnce(&[u8])) {
     if agent.poll(now_ms, link) {
         let mut buf = [0; 256];
@@ -84,8 +84,8 @@ smoltcp drops LLDP frames, and the example shows how to pass them to the agent f
 - **Sending**: a frame is due every 30 seconds, and at once when you call `local_changed` because
   your own information changed. When a new neighbour appears, four are due, one second apart. At
   most five frames can go out in a burst; after that, one more each second.
-- **The link**: when it comes up again, the agent forgets the neighbours it heard before, and a frame
-  is due at once. It learns this from what you pass to `poll`. If the link can go down and come up
+- **The link**: when it comes up again, the agent forgets the neighbours it heard before it went
+  down, and a frame is due at once. It learns this from what you pass to `poll`. If the link can go down and come up
   between two polls, call `link_up` as well.
 - **Results**: `receive` returns what each frame did, and `stats` returns counters.
 
