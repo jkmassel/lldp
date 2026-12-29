@@ -97,7 +97,18 @@ smoltcp drops LLDP frames, and the example shows how to pass them to the agent f
   chassis ID and port ID, and the agent ignores them.
 - **Results**: `receive` returns what each frame did, and `stats` returns counters.
 
-An `Agent<N>` keeps its `N` neighbours in a fixed array, at about 360 bytes each.
+## Memory
+
+An `Agent<N>` keeps its `N` neighbours in a fixed array, with all the text they send: up to 255 bytes
+for each ID, name and description. You can set a lower limit when you compile, as a second number:
+
+| | RAM | Stack for `receive` (Cortex-M0) |
+| --- | --- | --- |
+| `Agent<8>`: all text | 11 KB | about 4.5 KB |
+| `Agent<8, 64>`: at most 64 bytes of each | 3.4 KB | about 1.2 KB |
+
+Longer text is cut, and a change to the part that is cut off is not noticed. Neighbours are still told
+apart by their whole IDs. A MAC address written as text needs 17 bytes.
 
 ## What it doesn't do
 

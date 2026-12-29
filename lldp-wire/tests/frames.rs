@@ -175,9 +175,45 @@ fn other_id_forms_long_text_and_trailing_nuls() {
     assert_eq!(s(n.chassis_id.as_bytes()), "10.0.22.202");
     assert_eq!(s(n.port_id.as_bytes()), "aa:bb:cc:01:02:03");
     assert_eq!(n.ttl, 5);
-    assert_eq!(n.system_name.as_bytes(), &[b'n'; NAME_LEN][..]); // cut to fit, not dropped
+    assert_eq!(n.system_name.as_bytes(), [b'n'; 200]);
     assert_eq!(s(n.port_description.as_bytes()), "uplink"); // terminating NULs dropped
     assert!(n.system_description.is_empty());
+}
+
+#[test]
+fn a_summary_keeps_all_text_or_as_much_as_asked() {
+    let long: Vec<u8> = (0..255).map(|i| b'a' + i % 26).collect();
+    let mut buf = [0u8; 1500];
+    let len = Builder::new(&mut buf, [2, 0, 0, 0, 0, 1])
+        .chassis_id(ChassisId::Local(&long))
+        .port_id(PortId::Local(&long))
+        .ttl(5)
+        .port_description(&long)
+        .system_name(&long)
+        .system_description(&long)
+        .finish()
+        .unwrap();
+    let frame = Frame::new(&buf[..len]).unwrap();
+    fn kept<const TEXT: usize>(n: &Neighbor<TEXT>) -> [&[u8]; 5] {
+        [
+            n.chassis_id.as_bytes(),
+            n.port_id.as_bytes(),
+            n.port_description.as_bytes(),
+            n.system_name.as_bytes(),
+            n.system_description.as_bytes(),
+        ]
+    }
+    let all = Neighbor::from_frame(&frame).unwrap();
+    assert_eq!(kept(&all), [&long[..]; 5]);
+    let cut = Neighbor::<64>::from_frame_cut(&frame).unwrap();
+    assert_eq!(kept(&cut), [&long[..64]; 5]);
+    let none = Neighbor::<0>::from_frame_cut(&frame).unwrap();
+    assert_eq!(kept(&none), [&[][..]; 5]);
+    // it is the same neighbour, whatever is kept
+    assert_eq!(
+        (cut.msap_id(), none.msap_id()),
+        (all.msap_id(), all.msap_id())
+    );
 }
 
 /// A frame from raw TLV bytes, for cases the builder (rightly) refuses to write.
@@ -333,14 +369,15 @@ fn identity_uses_the_whole_identifiers() {
         ]
         .concat()
     };
-    let a = Neighbor::parse(&f(b'a', b'a')).unwrap();
-    assert_eq!(
-        a.chassis_id,
-        Neighbor::parse(&f(b'b', b'a')).unwrap().chassis_id
-    ); // the text digests are equal (cut at 40)...
-    assert!(!a.same_port(&Neighbor::parse(&f(b'b', b'a')).unwrap())); // ...the neighbours are not
-    assert!(!a.same_port(&Neighbor::parse(&f(b'a', b'b')).unwrap()));
-    assert!(a.same_port(&Neighbor::parse(&f(b'a', b'a')).unwrap()));
+    let read = |c, p| {
+        let f = f(c, p);
+        Neighbor::<40>::from_frame_cut(&Frame::new(&f).unwrap()).unwrap()
+    };
+    let a = read(b'a', b'a');
+    assert_eq!(a.chassis_id, read(b'b', b'a').chassis_id); // the text is equal (cut at 40)...
+    assert!(!a.same_port(&read(b'b', b'a'))); // ...the neighbours are not
+    assert!(!a.same_port(&read(b'a', b'b')));
+    assert!(a.same_port(&read(b'a', b'a')));
 }
 
 fn ours(buf: &mut [u8], ip: [u8; 4], ttl: u16) -> Result<usize, Error> {

@@ -114,7 +114,7 @@ given its IDs to `Agent::set_own_id`.
 To compare neighbours, `lldp-wire` has two functions that the standard doesn't define:
 
 - `Neighbor::same_port()` compares a 64-bit hash of the whole chassis and port IDs, along with
-  the start of each, so two different neighbours could in principle compare equal.
+  the text kept of each, so two different neighbours could in principle compare equal.
 - `Neighbor::same_attachment()` treats a missing Port VLAN ID as unknown, not as a change.
 
 ## Not checked

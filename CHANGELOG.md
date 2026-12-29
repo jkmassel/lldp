@@ -26,9 +26,13 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 - `Builder::shutdown` writes the frame a device sends before it stops.
 - Breaking: `Builder::finish` refuses a TLV that receivers would discard, with `InvalidTlv` or
   `BadLength`. `finish_without_checks` builds such a frame on purpose, for tests.
-- Less code and stack than 0.1.0, and faster. On a Cortex-M0 at `opt-level = "s"`, a program that
-  receives, polls and builds takes 6.6 KB of flash instead of 7.2 KB. An `Agent<8>` takes 3000 bytes
-  of RAM instead of 2968.
+- Breaking: `Neighbor` and `Agent` keep all the text a neighbour sends, up to 255 bytes for each ID,
+  name and description, instead of 40, 48 or 96. An `Agent<8>` takes 11 KB of RAM instead of 3 KB.
+  To keep less, set a limit: `Agent<8, 64>`, or `Neighbor::<64>::from_frame_cut`. `MAX_TEXT_LEN`
+  replaces `ID_LEN`, `NAME_LEN` and `DESCRIPTION_LEN`. Give the agent's type where you declare it:
+  `let a: Agent<8> = Agent::new(…)`, because `Agent::<8>::new(…)` doesn't say how much text to keep.
+- Less code, and frames are built faster. On a Cortex-M0 at `opt-level = "s"`, a program that
+  receives, polls and builds takes 6.8 KB of flash instead of 7.4 KB.
 - Examples for both crates, and one of `lldp-agent` beside smoltcp.
 - Documentation: where you would use the crates, the errors of each function that can fail, the
   wire format, when a frame is due, how to stop, and where the crates differ from

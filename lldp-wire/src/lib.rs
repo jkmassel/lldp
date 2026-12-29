@@ -69,7 +69,7 @@
 //! - **Link Aggregation is decoded with the deprecated IEEE 802.3 layout** under either OUI. It is
 //!   now defined in IEEE Std 802.1AX, which was not checked.
 //! - **[`Neighbor::same_port`] compares a 64-bit hash** of the whole chassis and port IDs, along
-//!   with the start of each. Two different ports could in principle compare equal.
+//!   with the text kept of each. Two different ports could in principle compare equal.
 //!
 //! [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
 //! every rule, the test for it, and what was not checked.
@@ -90,7 +90,7 @@ pub use build::Builder;
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
 pub use codes::{AutoNeg, Capability, Supported, VlanId};
 pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
-pub use neighbor::{DESCRIPTION_LEN, ID_LEN, MsapId, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
+pub use neighbor::{MAX_TEXT_LEN, MsapId, Neighbor, Text, VLAN_NAME_LEN};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.

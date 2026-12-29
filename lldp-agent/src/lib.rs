@@ -83,8 +83,10 @@
 //!
 //! # Memory
 //!
-//! An `Agent<N>` keeps up to `N` neighbours in a fixed array, at about 360 bytes each, so it can
-//! live in a `static` and its memory use never changes.
+//! An `Agent<N>` keeps up to `N` neighbours in a fixed array, so it can live in a `static` and its
+//! memory use never changes. Each takes about 1.4 KB, because all its text is kept. An
+//! `Agent<N, 64>` keeps at most 64 bytes of each ID, name and description, and takes about 410 bytes
+//! for each: see [`Agent`].
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -94,7 +96,7 @@
 struct Readme;
 
 pub use lldp_wire;
-use lldp_wire::{ChassisId, MsapId, Neighbor, PortId};
+use lldp_wire::{ChassisId, MAX_TEXT_LEN, MsapId, Neighbor, PortId};
 
 /// Whether the agent sends, receives or does both (`adminStatus`, 9.2.5). The standard's fourth
 /// value, `disabled`, is not here: to stop, stop calling the agent.
@@ -157,9 +159,9 @@ impl Default for Config {
 
 /// One device in the table.
 #[derive(Clone, Copy, Debug)]
-pub struct Entry {
+pub struct Entry<const TEXT: usize = MAX_TEXT_LEN> {
     /// What its last frame said.
-    pub neighbor: Neighbor,
+    pub neighbor: Neighbor<TEXT>,
     /// The VLAN its port was last said to be in, or `None` if it has never said. A frame without a
     /// Port VLAN ID TLV doesn't erase it, so a move to another VLAN is still seen afterwards.
     pub port_vlan: Option<u16>,
@@ -240,10 +242,22 @@ pub struct Stats {
     pub ageouts: u32,
 }
 
-/// The agent for one port, keeping up to `N` neighbours.
-pub struct Agent<const N: usize> {
+/// The agent for one port, keeping up to `N` neighbours, and at most `TEXT` bytes of each ID, name
+/// and description.
+///
+/// By default it keeps all the text the standard allows, 255 bytes of each. An `Agent<8>` then takes
+/// about 11 KB, and [`Agent::receive`] needs about 4.5 KB of stack. To save memory, give a smaller
+/// limit: an `Agent<8, 64>` takes 3.4 KB, and 1.2 KB of stack. `TEXT` can be up to 255. Changes to the
+/// text that is cut off are not noticed. Neighbours are still told apart, whatever the limit.
+///
+/// ```
+/// use lldp_agent::{Agent, Config};
+/// static ALL_TEXT: Agent<8> = Agent::new(Config::DEFAULT);
+/// static SHORT_TEXT: Agent<8, 64> = Agent::new(Config::DEFAULT);
+/// ```
+pub struct Agent<const N: usize, const TEXT: usize = MAX_TEXT_LEN> {
     config: Config,
-    table: [Option<Entry>; N], // entries first, in the order first heard, then `None`s
+    table: [Option<Entry<TEXT>>; N], // entries first, in the order first heard, then `None`s
     stats: Stats,
     /// When the last frame went out. Not used while `now` is set, as it is until the first one.
     sent_ms: u64,
@@ -257,9 +271,10 @@ pub struct Agent<const N: usize> {
     own: Option<MsapId>,  // the chassis and port IDs in our own frames, if we were told
 }
 
-impl<const N: usize> Agent<N> {
+impl<const N: usize, const TEXT: usize> Agent<N, TEXT> {
     /// An agent with an empty table, and a frame due at the first poll.
     pub const fn new(config: Config) -> Self {
+        const { assert!(TEXT <= MAX_TEXT_LEN) };
         Agent {
             config,
             table: [None; N],
@@ -311,7 +326,7 @@ impl<const N: usize> Agent<N> {
     }
 
     /// The devices in the table, in the order they were first heard.
-    pub fn neighbors(&self) -> impl Iterator<Item = &Entry> {
+    pub fn neighbors(&self) -> impl Iterator<Item = &Entry<TEXT>> {
         self.table.iter().flatten()
     }
     /// How many devices are in the table.
@@ -374,7 +389,7 @@ impl<const N: usize> Agent<N> {
             return Received::NotReceiving;
         }
         let new = match lldp_wire::Frame::new(frame) {
-            Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame(&f),
+            Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame_cut(&f),
             Ok(_) => {
                 self.stats.frames_not_for_us = self.stats.frames_not_for_us.wrapping_add(1);
                 return Received::NotForUs;

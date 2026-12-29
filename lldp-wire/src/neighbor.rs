@@ -52,33 +52,33 @@ impl<const N: usize> Text<N> {
     }
 }
 
-/// Bytes kept of a chassis or port ID's text.
-pub const ID_LEN: usize = 40;
-/// Bytes kept of a system name or port description.
-pub const NAME_LEN: usize = 48;
-/// Bytes kept of a system description.
-pub const DESCRIPTION_LEN: usize = 96;
+/// The longest chassis ID, port ID, name or description that the standard allows, in bytes.
+pub const MAX_TEXT_LEN: usize = 255;
 /// Bytes kept of a VLAN's name: all the standard allows.
 pub const VLAN_NAME_LEN: usize = 32;
 
 /// What the device at the other end of the cable says about itself and about our port.
 /// Everything is copied out of the frame, so this can be kept after the frame is gone.
+///
+/// `TEXT` is the most bytes to keep of each ID, name and description. The default keeps all that the
+/// standard allows, which makes a `Neighbor` about 1.3 KB. If that is too much, make a shorter one
+/// with [`Neighbor::from_frame_cut`]: a `Neighbor<64>` is 384 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Neighbor {
+pub struct Neighbor<const TEXT: usize = MAX_TEXT_LEN> {
     /// Which device this is. A MAC address is written `aa:bb:cc:dd:ee:ff`, and an IPv4 address
     /// `192.0.2.1`. Anything else is the bytes sent, which may not be text.
-    pub chassis_id: Text<ID_LEN>,
+    pub chassis_id: Text<TEXT>,
     /// Which of its ports this is, in the same form. On a switch, this is its name for the port
     /// we are plugged into.
-    pub port_id: Text<ID_LEN>,
+    pub port_id: Text<TEXT>,
     /// Seconds this stays valid from when it was received; 0 = the sender is stopping.
     pub ttl: u16,
     /// The sender's description of the port; empty if it sent nothing.
-    pub port_description: Text<NAME_LEN>,
+    pub port_description: Text<TEXT>,
     /// The device's name; empty if it sent none.
-    pub system_name: Text<NAME_LEN>,
+    pub system_name: Text<TEXT>,
     /// What the device is, often its model and software version; empty if it sent nothing.
-    pub system_description: Text<DESCRIPTION_LEN>,
+    pub system_description: Text<TEXT>,
     /// The first IPv4 management address that isn't 0.0.0.0. Other kinds, such as IPv6, are not kept
     /// here: find them with [`Frame::tlvs`].
     pub management_ip: Option<[u8; 4]>,
@@ -94,20 +94,43 @@ pub struct Neighbor {
     /// The sender says its port is the kind that supplies power (a PSE, IEEE 802.3 Power Via MDI).
     /// For whether PoE is supported and enabled on it, see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
     pub power_sourcing: bool,
-    /// The text above is cut to `ID_LEN`, but the standard identifies a neighbour by its whole
+    /// The text above may be cut to `TEXT` bytes, but the standard identifies a neighbour by its whole
     /// chassis ID and port ID.
     msap: MsapId,
 }
 
 impl Neighbor {
-    /// Summarise a frame. Optional TLVs that the standard says to discard are left out: those in
+    /// Summarise a frame, keeping all of its text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Frame::validate`].
+    pub fn from_frame(frame: &Frame) -> Result<Neighbor, Error> {
+        Self::from_frame_cut(frame)
+    }
+    /// Summarise a raw Ethernet frame, keeping all of its text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Frame::new`] and [`Frame::validate`].
+    pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> {
+        Self::from_frame(&Frame::new(bytes)?)
+    }
+}
+
+impl<const TEXT: usize> Neighbor<TEXT> {
+    /// Summarise a frame, keeping at most `TEXT` bytes of each ID, name and description:
+    /// `Neighbor::<64>::from_frame_cut(&frame)`. `TEXT` can be up to 255. A MAC address needs 17.
+    ///
+    /// Optional TLVs that the standard says to discard are left out: those in
     /// error, too long, or cut off by the end of the frame. So is everything after a time-to-live
     /// of zero, or after a Management Address TLV of the wrong length.
     ///
     /// # Errors
     ///
     /// Those of [`Frame::validate`].
-    pub fn from_frame(frame: &Frame) -> Result<Neighbor, Error> {
+    pub fn from_frame_cut(frame: &Frame) -> Result<Self, Error> {
+        const { assert!(TEXT <= MAX_TEXT_LEN) };
         let mut n = Neighbor::default();
         // The identity comes from the first two TLVs, which validation has checked.
         let mut ids = frame.tlvs();
@@ -159,15 +182,6 @@ impl Neighbor {
         }
         Ok(n)
     }
-    /// Summarise a raw Ethernet frame.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Frame::new`] and [`Frame::validate`].
-    pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> {
-        Self::from_frame(&Frame::new(bytes)?)
-    }
-
     /// Which device and port this is, in a form that can be compared with your own.
     pub fn msap_id(&self) -> MsapId {
         self.msap
@@ -176,7 +190,7 @@ impl Neighbor {
     /// Whether both are the same device and port. Use this to follow one neighbour when several
     /// are heard. It compares a 64-bit hash of the whole chassis and port IDs, and the text kept
     /// of each.
-    pub fn same_port(&self, other: &Neighbor) -> bool {
+    pub fn same_port(&self, other: &Self) -> bool {
         self.msap == other.msap
             && self.chassis_id == other.chassis_id
             && self.port_id == other.port_id
@@ -185,7 +199,7 @@ impl Neighbor {
     /// give the same port VLAN, or at least one of them gives none. (A missing VLAN TLV doesn't
     /// mean a move: the sender may not send one, or the frame may have been cut short, which the
     /// standard still accepts.)
-    pub fn same_attachment(&self, other: &Neighbor) -> bool {
+    pub fn same_attachment(&self, other: &Self) -> bool {
         self.same_port(other)
             && match (self.port_vlan, other.port_vlan) {
                 (Some(a), Some(b)) => a == b,
@@ -235,7 +249,7 @@ fn cut(id: &[u8]) -> &[u8] {
     id.get(..255).unwrap_or(id)
 }
 
-impl Text<ID_LEN> {
+impl<const N: usize> Text<N> {
     /// Add an ID as text. `value` is its subtype and then the ID. `mac` and `net` are the subtypes
     /// of a MAC address and a network address, which differ between chassis and port IDs.
     fn push_id(&mut self, value: &[u8], mac: u8, net: u8) {

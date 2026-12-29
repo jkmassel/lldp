@@ -406,7 +406,39 @@ fn c9_1_1_c_a_local_change_sends_a_frame_at_once() {
 #[test]
 fn an_agent_fits_in_a_static_and_a_large_one_costs_its_table_and_nothing_more() {
     static _A: Agent<8> = Agent::new(Config::DEFAULT);
-    assert!(core::mem::size_of::<Agent<8>>() < 8 * core::mem::size_of::<lldp_agent::Entry>() + 160);
+    static _B: Agent<8, 64> = Agent::new(Config::DEFAULT);
+    let size = core::mem::size_of::<Agent<8>>();
+    assert!(size < 8 * core::mem::size_of::<lldp_agent::Entry>() + 160);
+    // the sizes the documentation gives
+    assert!((10_500..11_500).contains(&size), "{size}");
+    let size = core::mem::size_of::<Agent<8, 64>>();
+    assert!((3350..3450).contains(&size), "{size}");
+}
+
+#[test]
+fn c9_2_7_5_the_agent_keeps_all_text_or_as_much_as_asked() {
+    let (mut all, mut cut): (Agent<4>, Agent<4, 64>) =
+        (Agent::new(Config::DEFAULT), Agent::new(Config::DEFAULT));
+    let mut name = [b'n'; 255];
+    let first = frame(GROUP, SWITCH, b"0/1", 120, &name, None);
+    assert_eq!(all.receive(&first, 0), Received::Inserted);
+    assert_eq!(cut.receive(&first, 0), Received::Inserted);
+    let kept = all.neighbors().next().unwrap().neighbor.system_name;
+    assert_eq!(kept.as_bytes(), name);
+    let kept = cut.neighbors().next().unwrap().neighbor.system_name;
+    assert_eq!(kept.as_bytes(), &name[..64]);
+    // a change to the last byte is noticed only where that byte is kept
+    name[254] = b'x';
+    let changed = frame(GROUP, SWITCH, b"0/1", 120, &name, None);
+    let updated = Received::Updated { vlan_moved: false };
+    assert_eq!(all.receive(&changed, 1), updated);
+    assert_eq!(cut.receive(&changed, 1), Received::Refreshed);
+    // port IDs that differ only after the limit are still two neighbours
+    let mut port = [b'p'; 100];
+    cut.receive(&frame(GROUP, SWITCH, &port, 120, b"", None), 2);
+    port[99] = b'q';
+    let other = frame(GROUP, SWITCH, &port, 120, b"", None);
+    assert_eq!(cut.receive(&other, 2), Received::Inserted);
 }
 
 #[test]
