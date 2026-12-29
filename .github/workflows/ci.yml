@@ -18,11 +18,19 @@ jobs:
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy --component rustfmt
       - run: rustup target add thumbv6m-none-eabi
       - run: lldp-wire/tools/fetch_corpus.sh
-      - run: cargo test --workspace
-      - run: cargo build --workspace --target thumbv6m-none-eabi   # no std
+      - run: cargo test
+      - name: run every example
+        run: |
+          for f in lldp-*/examples/*.rs; do
+            cargo run -p "${f%%/*}" --example "$(basename "$f" .rs)"
+          done
+      # smoltcp needs a newer Rust than the crates do
+      - run: cargo test -p example-smoltcp && cargo run -p example-smoltcp
+        if: matrix.toolchain == 'stable'
+      - run: cargo build --target thumbv6m-none-eabi   # no std
       - run: cargo fmt --all --check
         if: matrix.toolchain == 'stable'
-      - run: cargo doc --workspace --no-deps
+      - run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo clippy --workspace --all-targets -- -D warnings

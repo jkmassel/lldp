@@ -53,6 +53,11 @@ on_frame(&mut other, &sent, 0);
 assert_eq!(other.neighbors().next().unwrap().neighbor.system_name.as_bytes(), b"unit-1");
 ```
 
+[`examples/main_loop.rs`](https://github.com/jkmassel/lldp/blob/main/lldp-agent/examples/main_loop.rs)
+runs two agents against each other for 40 seconds of pretend time. If your IP stack is smoltcp, see
+[`examples/smoltcp`](https://github.com/jkmassel/lldp/blob/main/examples/smoltcp/src/lib.rs):
+smoltcp drops LLDP frames, and that shows how to get them to the agent first.
+
 ## What it does
 
 - **The neighbour table** (9.1.5, 9.2.7.5): every device heard, by its MSAP identifier (its

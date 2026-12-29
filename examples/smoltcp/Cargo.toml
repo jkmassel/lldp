@@ -1,0 +1,18 @@
+[package]
+name = "example-smoltcp"
+version = "0.0.0"
+edition.workspace = true
+rust-version = "1.91"             # smoltcp's
+description = "lldp-agent beside the smoltcp IP stack"
+license.workspace = true
+publish = false
+
+[dependencies]
+lldp-agent = { path = "../../lldp-agent" }
+smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-udp"] }
+
+[dev-dependencies]
+lldp-wire.workspace = true   # for the example in the README
+
+[lints]
+workspace = true

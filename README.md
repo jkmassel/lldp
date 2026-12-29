@@ -33,7 +33,16 @@ fn print_neighbor(frame: &[u8]) {
 }
 ```
 
-Each crate's README has more, [announcing yourself](lldp-agent#example) included.
+More to run, each with `cargo run -p <crate> --example <name>`:
+
+| Example | Shows |
+| --- | --- |
+| [`lldp-wire`: `parse`](lldp-wire/examples/parse.rs) | which switch and port a frame came from |
+| [`lldp-wire`: `build`](lldp-wire/examples/build.rs) | the frame a small device announces itself with |
+| [`lldp-wire`: `tlvs`](lldp-wire/examples/tlvs.rs) | every TLV in a frame: link speed, PoE, a vendor's own |
+| [`lldp-agent`: `main_loop`](lldp-agent/examples/main_loop.rs) | hearing and announcing, from a device's main loop |
+| [`examples/smoltcp`](examples/smoltcp/src/lib.rs) | the agent beside the smoltcp IP stack (`cargo run -p example-smoltcp`; Rust 1.91) |
+
 `cargo doc --open` builds the full documentation.
 
 ## Status

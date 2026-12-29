@@ -2,6 +2,10 @@
 
 Both crates share a version number and follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Examples for both crates, and one of `lldp-agent` beside smoltcp. The crates are unchanged.
+
 ## 0.1.0 (2026-12-29)
 
 The first version.

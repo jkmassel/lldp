@@ -1,5 +1,6 @@
 [workspace]
-members = ["lldp-wire", "lldp-agent"]
+members = ["lldp-wire", "lldp-agent", "examples/smoltcp"]
+default-members = ["lldp-wire", "lldp-agent"]   # smoltcp needs a newer Rust than the crates do
 resolver = "3"
 
 [workspace.package]

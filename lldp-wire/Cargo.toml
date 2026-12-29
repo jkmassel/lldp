@@ -9,9 +9,9 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["lldp", "802-1ab", "ethernet", "no-std", "embedded"]
 categories = ["network-programming", "embedded", "no-std", "parser-implementations"]
-# what goes to crates.io: the code and its licences. The tests are not:
-# they need captures and a script to get them (testdata/SOURCES.txt).
-include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# what goes to crates.io. The tests and `lldp_dump` don't: they need captures, and a script to get
+# them (testdata/SOURCES.txt).
+include = ["/src/**/*.rs", "/examples/parse.rs", "/examples/build.rs", "/examples/tlvs.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]
 

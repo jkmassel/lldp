@@ -24,6 +24,9 @@ assert_eq!(n.system_name.as_bytes(), b"unit-1");
 assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
 ```
 
+More in [`examples/`](https://github.com/jkmassel/lldp/tree/main/lldp-wire/examples): `parse` (a
+received frame), `build` (a fuller announcement) and `tlvs` (each TLV in a frame).
+
 ## What's in it
 
 - `Frame` / `Frame::tlvs()`: walk the raw TLVs of a received Ethernet frame; `Frame::validate()`

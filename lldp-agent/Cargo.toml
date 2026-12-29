@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["lldp", "802-1ab", "ethernet", "no-std", "embedded"]
 categories = ["network-programming", "embedded", "no-std"]
-include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+include = ["/src/**/*.rs", "/examples/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]
 lldp-wire.workspace = true
