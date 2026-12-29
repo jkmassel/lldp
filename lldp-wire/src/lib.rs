@@ -27,16 +27,21 @@
 //! ```
 //! use lldp_wire::{Builder, Frame, Neighbor};
 //! let mut buf = [0u8; 128];
-//! let mac = [0x00, 0x60, 0x9F, 0x01, 0x02, 0x03];
+//! let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 //! let mut b = Builder::new(&mut buf, mac);
-//! b.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1").management_ipv4([192, 168, 4, 53], 1);
+//! b.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1").management_ipv4([192, 0, 2, 53], 1);
 //! let len = b.finish().unwrap();
 //! let n = Neighbor::from_frame(&Frame::new(&buf[..len]).unwrap()).unwrap();
 //! assert_eq!(n.system_name.as_bytes(), b"unit-1");
-//! assert_eq!(n.chassis_id.as_bytes(), b"00:60:9f:01:02:03");
+//! assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
 //! ```
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+
+// so that `cargo test` runs the README's examples
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
 
 mod build;
 mod codes;
@@ -51,19 +56,22 @@ pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.
 pub const NEAREST_BRIDGE: [u8; 6] = [0x01, 0x80, 0xC2, 0x00, 0x00, 0x0E];
-/// The other two destinations the standard defines: nearest non-TPMR bridge, nearest customer bridge.
+/// The "nearest non-TPMR bridge" group address, which two-port MAC relays pass on.
 pub const NEAREST_NON_TPMR_BRIDGE: [u8; 6] = [0x01, 0x80, 0xC2, 0x00, 0x00, 0x03];
+/// The "nearest customer bridge" group address, which provider bridges pass on too.
 pub const NEAREST_CUSTOMER_BRIDGE: [u8; 6] = [0x01, 0x80, 0xC2, 0x00, 0x00, 0x00];
+/// The Ethernet type of an LLDP frame, 0x88CC.
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xCC];
-/// The standard's default transmit interval (msgTxInterval) and the time-to-live that goes with
-/// it: interval x hold multiplier (4) + 1, as the 2016 edition defines it (9.2.5.22).
+/// Seconds between frames, unless configured otherwise (`msgTxInterval`, 9.2.5.7).
 pub const DEFAULT_TX_INTERVAL_S: u32 = 30;
+/// The time-to-live that goes with [`DEFAULT_TX_INTERVAL_S`]: interval x hold multiplier (4) + 1,
+/// as the 2016 edition defines it (9.2.5.22).
 pub const DEFAULT_TTL_S: u16 = 121;
-/// Defaults for the transmit state machine (9.2.5): after a new neighbour appears, send
-/// `FAST_TX_COUNT` frames `FAST_TX_INTERVAL_S` apart; never send more than `TX_CREDIT_MAX` frames
-/// in a burst, earning one more per second.
+/// Frames to send in quick succession after a new neighbour appears (`txFastInit`, 9.2.5.19).
 pub const FAST_TX_COUNT: u32 = 4;
+/// Seconds between those frames (`msgFastTx`, 9.2.5.5).
 pub const FAST_TX_INTERVAL_S: u32 = 1;
+/// The most frames to send in a burst, one more being earned each second (`txCreditMax`, 9.2.5.17).
 pub const TX_CREDIT_MAX: u32 = 5;
 /// The largest LLDPDU (the TLVs, without the Ethernet header) an IEEE 802.3 frame can carry.
 pub const MAX_LLDPDU_LEN: usize = 1500;
@@ -72,6 +80,7 @@ pub const HEADER_LEN: usize = 14;
 /// Shortest frame the wire allows (before the checksum); [`Builder::finish`] pads to this.
 pub const MIN_FRAME_LEN: usize = 60;
 
+/// What is wrong with a frame, or with one of its TLVs. Those that name a TLV carry its type number.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Error {
     /// Shorter than an Ethernet header, or the type field isn't 0x88CC.
@@ -103,7 +112,9 @@ pub enum Error {
 /// One TLV as found in a frame: its type number and its value bytes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct RawTlv<'a> {
+    /// Its type number: see [`kind`](mod@crate::kind).
     pub kind: u8,
+    /// Its value, without the header.
     pub value: &'a [u8],
 }
 
@@ -121,9 +132,11 @@ impl<'a> Frame<'a> {
         }
         Ok(Frame { bytes })
     }
+    /// The destination MAC address.
     pub fn destination(&self) -> [u8; 6] {
         self.six(0)
     }
+    /// The source MAC address.
     pub fn source(&self) -> [u8; 6] {
         self.six(6)
     }
@@ -136,6 +149,7 @@ impl<'a> Frame<'a> {
             .copied()
             .unwrap_or_default()
     }
+    /// The whole frame, as given to [`Frame::new`].
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
     }

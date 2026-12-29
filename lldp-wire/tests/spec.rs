@@ -13,7 +13,7 @@
 //! the standard's figures and not against the crate's own idea of them.
 use lldp_wire::*;
 
-const SRC: [u8; 6] = [0x00, 0x60, 0x9F, 0x01, 0x02, 0x03];
+const SRC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 
 /// Figure 8-2: a 7-bit type and a 9-bit length, then the information string.
 fn tlv(kind: u8, value: &[u8]) -> Vec<u8> {
@@ -36,7 +36,7 @@ fn frame(tlvs: &[Vec<u8>]) -> Vec<u8> {
     eth([0x01, 0x80, 0xC2, 0x00, 0x00, 0x0E], tlvs)
 }
 fn chassis() -> Vec<u8> {
-    tlv(1, &[4, 0x00, 0x60, 0x9F, 0x01, 0x02, 0x03])
+    tlv(1, &[4, 0x00, 0x00, 0x5E, 0x00, 0x53, 0x01])
 }
 fn port() -> Vec<u8> {
     tlv(2, &[7, b'1'])
@@ -991,7 +991,7 @@ fn c9_2_7_7_1_c_a_shutdown_lldpdu_is_reported_with_a_ttl_of_zero() {
             text(n.chassis_id.as_bytes()),
             text(n.port_id.as_bytes())
         ),
-        (0, "00:60:9f:01:02:03", "1")
+        (0, "00:00:5e:00:53:01", "1")
     );
     assert_eq!(
         Neighbor::parse(&frame(&[chassis(), port(), ttl(0)]))
@@ -1304,7 +1304,7 @@ fn c8_5_9_management_address_fields_and_their_bounds() {
     // 0 to 128 octets; 9 to 167 octets in all
     let f = lldpdu(&[
         mgmt(&[1, 192, 0, 2, 10], 2, 7, &[]),
-        mgmt(&[6, 0, 0x60, 0x9F, 1, 2, 3], 3, 0x0001_0002, &[0x2B, 6, 1]),
+        mgmt(&[6, 0, 0, 0x5E, 0, 0x53, 1], 3, 0x0001_0002, &[0x2B, 6, 1]),
         mgmt(
             &[
                 2, 0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
@@ -1330,7 +1330,7 @@ fn c8_5_9_management_address_fields_and_their_bounds() {
         nth(&f, 4),
         Ok(Tlv::ManagementAddress(ManagementAddress {
             family: AddressFamily::All802,
-            address: &[0, 0x60, 0x9F, 1, 2, 3],
+            address: &[0, 0, 0x5E, 0, 0x53, 1],
             interface_numbering: InterfaceNumbering::SystemPortNumber,
             interface_number: 0x0001_0002,
             oid: &[0x2B, 6, 1]

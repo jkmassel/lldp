@@ -2,19 +2,22 @@
 
 An LLDP (IEEE 802.1AB) agent for firmware: the neighbour table, and the timing of what is sent.
 No `std`, no allocation, no clock and no network of its own, and nothing in it can panic. The
-frames are [`lldp-wire`](../lldp-wire)'s.
+frames are [`lldp-wire`](https://github.com/jkmassel/lldp/tree/main/lldp-wire)'s.
 
 `lldp-wire` reads and writes LLDP frames. This crate is the rest of the protocol (802.1AB-2016,
 Clause 9): which devices are on the link and for how long, and when a frame of yours is due.
 You keep the network and the clock. You hand over each LLDP frame you receive, call `poll` now
 and then, and send your own announcement when it says one is due.
 
+## Example
+
 ```rust
 use lldp_agent::{Agent, Config, Received};
+use lldp_agent::lldp_wire::Builder;
 
-// a plain value, `const`-constructible: in a static of your own, or wherever your state lives
-let mut agent: Agent<8> = Agent::new(Config::DEFAULT);
+const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 
+/// Call this for each Ethernet frame received with type 0x88CC.
 fn on_frame(agent: &mut Agent<8>, frame: &[u8], now_ms: u64) {
     match agent.receive(frame, now_ms) {
         Received::Inserted => { /* someone new on the link */ }
@@ -23,11 +26,31 @@ fn on_frame(agent: &mut Agent<8>, frame: &[u8], now_ms: u64) {
     }
 }
 
-fn every_pass(agent: &mut Agent<8>, now_ms: u64, link_up: bool) {
+/// Call this on every pass of the main loop, or every few hundred milliseconds.
+fn on_tick(agent: &mut Agent<8>, now_ms: u64, link_up: bool, send: impl FnOnce(&[u8])) {
     if agent.poll(now_ms, link_up) {
-        // build your announcement with lldp_wire::Builder, TTL agent.config().ttl(), and send it
+        let mut buf = [0; 256];
+        let mut frame = Builder::new(&mut buf, MAC);
+        frame.chassis_mac(MAC).port_mac(MAC).ttl(agent.config().ttl());
+        frame.system_name(b"unit-1").station_only().management_ipv4([192, 0, 2, 53], 1);
+        if let Ok(len) = frame.finish() {
+            send(&buf[..len]);
+        }
     }
 }
+
+// room for 8 neighbours; `new` is const, so this can be a static
+let mut agent: Agent<8> = Agent::new(Config::DEFAULT);
+
+// the first frame is due as soon as the link is up
+let mut sent = Vec::new();
+on_tick(&mut agent, 0, true, |frame| sent = frame.to_vec());
+assert!(!sent.is_empty());
+
+// and this is what the other end makes of it
+let mut other: Agent<8> = Agent::new(Config::DEFAULT);
+on_frame(&mut other, &sent, 0);
+assert_eq!(other.neighbors().next().unwrap().neighbor.system_name.as_bytes(), b"unit-1");
 ```
 
 ## What it does

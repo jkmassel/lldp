@@ -3,10 +3,26 @@
 LLDP (IEEE 802.1AB) frames for firmware: a parser and a builder with no `std`, no allocation,
 no dependencies, and no panics on any input.
 
-Written for the firmware of a small network device because nothing on crates.io fitted a bare-metal
-target: the maintained LLDP crates are parse-only and need `std` and a heap. Its companion,
-[`lldp-agent`](../lldp-agent), is the rest of the protocol: the neighbour table, and when a
-frame is due.
+Its companion, [`lldp-agent`](https://github.com/jkmassel/lldp/tree/main/lldp-agent), is the rest
+of the protocol: the neighbour table, and when a frame is due.
+
+## Example
+
+```rust
+use lldp_wire::{Builder, Neighbor};
+
+// build a frame
+let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+let mut buf = [0; 256];
+let mut frame = Builder::new(&mut buf, mac);
+frame.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1");
+let len = frame.finish().unwrap();
+
+// read one: here, the same
+let n = Neighbor::parse(&buf[..len]).unwrap();
+assert_eq!(n.system_name.as_bytes(), b"unit-1");
+assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
+```
 
 ## What's in it
 
@@ -30,8 +46,8 @@ frame is due.
 
 - `tests/spec.rs`: one test per rule of IEEE Std 802.1AB-2016 (and the 802.1/802.3 TLV annexes
   of 802.1Q-2022 and 802.3-2022), named by clause. What the crate accepts, refuses and sends follows it.
-  `spec/README.md` lists what was and wasn't checked; the standards themselves are not in the
-  tree (`spec/.gitignore`).
+  [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
+  what was and wasn't checked; the standards themselves are not in the tree (`spec/.gitignore`).
 - `tests/frames.rs`: specific frames and edge cases, including a Netgear M4250's and an eero
   router's frames (as captured, with the addresses and names in them made up).
 - `tests/corpus.rs`: every truncation of every frame it has, and about 220,000 mutated variants,
@@ -40,7 +56,7 @@ frame is due.
   tcpdump's and lldpd's tests, malformed ones their fuzzers found among them; these are not in the
   repository, and their decode is compared with a reviewed one. The tests say when they ran
   without them.
-- the example in the crate documentation.
+- the examples here and in the crate documentation.
 
 `tools/compare_tcpdump.py` checks the digests against tcpdump's own decode of the
 same pcaps, TLV by TLV (types, lengths, and the values both print). Run it after regenerating

@@ -344,7 +344,7 @@ fn identity_uses_the_whole_identifiers() {
 }
 
 fn ours(buf: &mut [u8], ip: [u8; 4], ttl: u16) -> Result<usize, Error> {
-    let mac = [0x00, 0x60, 0x9F, 0xC0, 0xDE, 0x02];
+    let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x02];
     let mut b = Builder::new(buf, mac);
     b.chassis_mac(mac).port_mac(mac).ttl(ttl);
     if ttl != 0 {
@@ -375,16 +375,16 @@ fn builds_the_frame_an_end_station_sends() {
     assert_eq!((&f[..6], &f[12..14]), (&NEAREST_BRIDGE[..], &ETHERTYPE[..]));
     assert_eq!(
         &f[14..23],
-        &[0x02, 7, 4, 0x00, 0x60, 0x9F, 0xC0, 0xDE, 0x02]
+        &[0x02, 7, 4, 0x00, 0x00, 0x5E, 0x00, 0x53, 0x02]
     ); // chassis ID first
     assert_eq!(
         &f[23..32],
-        &[0x04, 7, 3, 0x00, 0x60, 0x9F, 0xC0, 0xDE, 0x02]
+        &[0x04, 7, 3, 0x00, 0x00, 0x5E, 0x00, 0x53, 0x02]
     ); // then port ID
     assert_eq!(&f[32..36], &[0x06, 2, 0, 121]); // then TTL
     assert_eq!(&f[len - 2..], &[0, 0]); // End TLV last
     let n = Neighbor::parse(f).unwrap();
-    assert_eq!(s(n.chassis_id.as_bytes()), "00:60:9f:c0:de:02");
+    assert_eq!(s(n.chassis_id.as_bytes()), "00:00:5e:00:53:02");
     assert_eq!((n.ttl, n.management_ip), (121, [192, 168, 4, 53]));
     assert_eq!(s(n.system_name.as_bytes()), "unit-2");
     assert_eq!(
@@ -412,7 +412,7 @@ fn builder_edge_cases() {
     let len = ours(&mut buf, [0; 4], 120).unwrap();
     assert_eq!(Neighbor::parse(&buf[..len]).unwrap().management_ip, [0; 4]);
     let mac_tlv = [
-        0x10, 14, 7, 6, 0x00, 0x60, 0x9F, 0xC0, 0xDE, 0x02, 2, 0, 0, 0, 1, 0,
+        0x10, 14, 7, 6, 0x00, 0x00, 0x5E, 0x00, 0x53, 0x02, 2, 0, 0, 0, 1, 0,
     ];
     assert!(buf[..len].windows(mac_tlv.len()).any(|w| w == mac_tlv));
     // shutdown: the mandatory three and End, padded to the 60-byte minimum

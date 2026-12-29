@@ -19,6 +19,7 @@ impl<const N: usize> Default for Text<N> {
     }
 }
 impl<const N: usize> Text<N> {
+    /// The first `N` bytes of `s`.
     pub fn from(s: &[u8]) -> Self {
         let mut t = Self::default();
         t.push(s);
@@ -31,9 +32,11 @@ impl<const N: usize> Text<N> {
         }
         Self::from(s)
     }
+    /// The text as it came: usually UTF-8, but nothing checks that it is.
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.get(..self.len as usize).unwrap_or_default()
     }
+    /// Whether there is no text.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -47,9 +50,13 @@ impl<const N: usize> Text<N> {
     }
 }
 
+/// Bytes kept of a chassis or port ID's text.
 pub const ID_LEN: usize = 40;
+/// Bytes kept of a system name or port description.
 pub const NAME_LEN: usize = 48;
+/// Bytes kept of a system description.
 pub const DESCRIPTION_LEN: usize = 96;
+/// Bytes kept of a VLAN's name: all the standard allows.
 pub const VLAN_NAME_LEN: usize = 32;
 
 /// What the device at the other end of the cable says about itself and about our port.
@@ -62,8 +69,11 @@ pub struct Neighbor {
     pub port_id: Text<ID_LEN>,
     /// Seconds this stays valid from when it was received; 0 = the sender is going away.
     pub ttl: u16,
+    /// What the sender says of the port; empty if it sent nothing.
     pub port_description: Text<NAME_LEN>,
+    /// The device's name; empty if it sent none.
     pub system_name: Text<NAME_LEN>,
+    /// What the device is, often its model and software version; empty if it sent nothing.
     pub system_description: Text<DESCRIPTION_LEN>,
     /// The first IPv4 management address; 0.0.0.0 = none sent.
     pub management_ip: [u8; 4],

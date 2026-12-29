@@ -1,0 +1,2 @@
+# Commits that only reformat. To skip them: git config blame.ignoreRevsFile .git-blame-ignore-revs
+31e48a33aa25e2db4e9a9b254eb4a9f824ab4c74

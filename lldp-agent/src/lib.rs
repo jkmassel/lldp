@@ -36,6 +36,11 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+// so that `cargo test` runs the README's example
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 pub use lldp_wire;
 use lldp_wire::Neighbor;
 
@@ -55,6 +60,7 @@ pub struct Config {
 }
 
 impl Config {
+    /// The standard's own defaults.
     pub const DEFAULT: Config = Config {
         tx_interval_s: lldp_wire::DEFAULT_TX_INTERVAL_S,
         tx_hold: 4,
@@ -87,8 +93,9 @@ pub struct Entry {
     /// The VLAN its port was last said to be in, or 0 if it has never said. A frame without a
     /// Port VLAN ID TLV doesn't erase it, so a move to another VLAN is still seen afterwards.
     pub port_vlan: u16,
-    /// When it was first heard, and when its information runs out, in the caller's milliseconds.
+    /// When it was first heard, in the caller's milliseconds.
     pub first_heard_ms: u64,
+    /// When its information runs out, likewise.
     pub expires_ms: u64,
 }
 
@@ -103,12 +110,16 @@ pub enum Received {
     Inserted,
     /// A device in the table, saying what it said before.
     Refreshed,
-    /// A device in the table, saying something else. `vlan_moved`: its port says it is in a
-    /// VLAN other than the one it last said (both known).
-    Updated { vlan_moved: bool },
-    /// A device said it is going away (a TTL of 0). `known`: it was in the table, and has been
-    /// deleted.
-    Shutdown { known: bool },
+    /// A device in the table, saying something else.
+    Updated {
+        /// Its port says it is in a VLAN other than the one it last said (both known).
+        vlan_moved: bool,
+    },
+    /// A device said it is going away (a TTL of 0).
+    Shutdown {
+        /// It was in the table, and has been deleted.
+        known: bool,
+    },
     /// A device not in the table, not taken in: the table is full of current entries (9.1.4).
     Dropped,
 }
@@ -151,6 +162,7 @@ pub struct Agent<const N: usize> {
 }
 
 impl<const N: usize> Agent<N> {
+    /// An agent with an empty table, and a frame due at the first poll.
     pub const fn new(config: Config) -> Self {
         Agent {
             config,
@@ -173,9 +185,11 @@ impl<const N: usize> Agent<N> {
         }
     }
 
+    /// The timing it was made with.
     pub fn config(&self) -> &Config {
         &self.config
     }
+    /// What it has counted so far.
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
@@ -184,9 +198,11 @@ impl<const N: usize> Agent<N> {
     pub fn neighbors(&self) -> impl Iterator<Item = &Entry> {
         self.table.iter().flatten()
     }
+    /// How many devices are in the table.
     pub fn len(&self) -> usize {
         self.neighbors().count()
     }
+    /// Whether the table is empty.
     pub fn is_empty(&self) -> bool {
         self.table.first().is_none_or(Option::is_none)
     }

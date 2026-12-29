@@ -1,23 +1,52 @@
 # LLDP for embedded Rust
 
-Two crates for the Link Layer Discovery Protocol (IEEE 802.1AB), for firmware and anything else
-without an operating system. Both are `no_std`, allocate nothing, contain no `unsafe`, and are
-tested rule by rule against IEEE Std 802.1AB-2016.
+[![CI](https://github.com/jkmassel/lldp/actions/workflows/ci.yml/badge.svg)](https://github.com/jkmassel/lldp/actions/workflows/ci.yml)
+
+Two crates for the Link Layer Discovery Protocol (IEEE 802.1AB), which network devices use to tell
+the device at the other end of the cable who they are. They are for firmware and anything else
+without an operating system: `no_std`, no allocation, no `unsafe`.
 
 - [`lldp-wire`](lldp-wire): reads and builds LLDP frames. No dependencies.
 - [`lldp-agent`](lldp-agent): the rest of the protocol for one port: the table of neighbours, and
   when a frame of yours is due. You supply the network and the clock.
 
-They were written for the firmware of a small network device.
-Neither is on crates.io yet. Until then:
+## Use
 
 ```toml
 [dependencies]
-lldp-wire = { git = "https://github.com/jkmassel/lldp" }
-lldp-agent = { git = "https://github.com/jkmassel/lldp" }
+lldp-wire = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
+lldp-agent = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
 ```
 
-Rust 1.88 or later.
+To see which switch port you are plugged into:
+
+```rust
+use lldp_wire::Neighbor;
+
+/// `frame` is a received Ethernet frame, from its destination address on.
+fn print_neighbor(frame: &[u8]) {
+    if let Ok(n) = Neighbor::parse(frame) {
+        let text = |t| String::from_utf8_lossy(t).into_owned();
+        println!("{} port {}, VLAN {}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()), n.port_vlan);
+    }
+}
+```
+
+Each crate's README has more, [announcing yourself](lldp-agent#example) included.
+`cargo doc --open` builds the full documentation.
+
+## Status
+
+Version 0.1: in use in the firmware of one small network device. The API may still change. Neither
+crate is on crates.io yet. Rust 1.88 or later; raising that is a minor version. Changes are in
+[CHANGELOG.md](CHANGELOG.md).
+
+What it doesn't do:
+
+- send or receive anything itself: there is no daemon here, and no socket code;
+- LLDP-MED, DCBX and other vendors' TLVs, which are handed to you undecoded;
+- the SNMP MIB, or operation with IEEE 802.1X;
+- more than one port per `Agent`: run one for each.
 
 ## Tests
 
@@ -26,10 +55,18 @@ lldp-wire/tools/fetch_corpus.sh   # optional: tcpdump's and lldpd's test capture
 cargo test
 ```
 
-[`lldp-wire/spec/README.md`](lldp-wire/spec/README.md) lists each rule of the standard, the test
-for it, and what was not checked.
+The tests follow IEEE Std 802.1AB-2016 rule by rule.
+[`lldp-wire/spec/README.md`](lldp-wire/spec/README.md) lists each rule, the test for it, and what
+was not checked.
+
+## Contributing
+
+Issues and pull requests are welcome. CI runs the tests, `cargo fmt --check` and `cargo clippy`.
+Please don't attach a capture of a network that isn't yours to share: LLDP frames carry device
+names, addresses and often serial numbers. Report security problems as [SECURITY.md](SECURITY.md)
+says.
 
 ## Licence
 
-MIT or Apache-2.0, at your choice. Unless you say otherwise, a contribution you submit is licensed
-the same way.
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice. Unless you say otherwise, a
+contribution you submit is licensed the same way.

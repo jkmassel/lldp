@@ -22,6 +22,7 @@ impl<'a> Builder<'a> {
     pub fn new(buf: &'a mut [u8], source: [u8; 6]) -> Self {
         Self::new_to(buf, NEAREST_BRIDGE, source)
     }
+    /// A frame from `source` to a destination of the caller's choice.
     pub fn new_to(buf: &'a mut [u8], destination: [u8; 6], source: [u8; 6]) -> Self {
         let mut b = Builder {
             buf,
@@ -65,21 +66,25 @@ impl<'a> Builder<'a> {
         self.tlv(kind, &[&s[..s.len().min(255)]])
     }
 
+    /// Chassis ID: which device this is. An `id` over 255 bytes is cut.
     pub fn chassis_id(&mut self, subtype: ChassisIdSubtype, id: &[u8]) -> &mut Self {
         self.tlv(
             kind::CHASSIS_ID,
             &[&[subtype.number()], &id[..id.len().min(255)]],
         )
     }
+    /// Chassis ID, as a MAC address.
     pub fn chassis_mac(&mut self, mac: [u8; 6]) -> &mut Self {
         self.chassis_id(ChassisIdSubtype::MacAddress, &mac)
     }
+    /// Port ID: which of the device's ports this is. An `id` over 255 bytes is cut.
     pub fn port_id(&mut self, subtype: PortIdSubtype, id: &[u8]) -> &mut Self {
         self.tlv(
             kind::PORT_ID,
             &[&[subtype.number()], &id[..id.len().min(255)]],
         )
     }
+    /// Port ID, as a MAC address.
     pub fn port_mac(&mut self, mac: [u8; 6]) -> &mut Self {
         self.port_id(PortIdSubtype::MacAddress, &mac)
     }
@@ -87,17 +92,20 @@ impl<'a> Builder<'a> {
     pub fn ttl(&mut self, seconds: u16) -> &mut Self {
         self.tlv(kind::TTL, &[&seconds.to_be_bytes()])
     }
-    /// Text TLVs hold at most 255 bytes; longer input is cut.
+    /// Port Description. Longer text than 255 bytes is cut.
     pub fn port_description(&mut self, s: &[u8]) -> &mut Self {
         self.text(kind::PORT_DESCRIPTION, s)
     }
+    /// System Name. Longer text than 255 bytes is cut.
     pub fn system_name(&mut self, s: &[u8]) -> &mut Self {
         self.text(kind::SYSTEM_NAME, s)
     }
+    /// System Description. Longer text than 255 bytes is cut.
     pub fn system_description(&mut self, s: &[u8]) -> &mut Self {
         self.text(kind::SYSTEM_DESCRIPTION, s)
     }
-    /// Bit masks from [`crate::capability`].
+    /// System Capabilities: what the device can do and what of that is on, as bits from
+    /// [`crate::capability`].
     pub fn capabilities(&mut self, supported: u16, enabled: u16) -> &mut Self {
         self.tlv(
             kind::CAPABILITIES,

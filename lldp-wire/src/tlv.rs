@@ -7,27 +7,37 @@ use crate::{
 /// A Chassis ID: a subtype saying what kind of identifier it is, and the identifier.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct ChassisId<'a> {
+    /// What kind of identifier it is.
     pub subtype: ChassisIdSubtype,
+    /// The identifier, without its subtype.
     pub value: &'a [u8],
 }
 
 /// A Port ID, likewise. Its subtypes are numbered differently from the Chassis ID's.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct PortId<'a> {
+    /// What kind of identifier it is.
     pub subtype: PortIdSubtype,
+    /// The identifier, without its subtype.
     pub value: &'a [u8],
 }
 
 /// A Management Address TLV.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct ManagementAddress<'a> {
+    /// What kind of address it is.
     pub family: AddressFamily,
+    /// The address, without its family.
     pub address: &'a [u8],
+    /// How `interface_number` is to be read.
     pub interface_numbering: InterfaceNumbering,
+    /// The interface the address is reached by.
     pub interface_number: u32,
+    /// An object identifier for the hardware or protocol behind the address; often empty.
     pub oid: &'a [u8],
 }
 impl ManagementAddress<'_> {
+    /// The address, if it is an IPv4 one.
     pub fn ipv4(&self) -> Option<[u8; 4]> {
         if self.family == AddressFamily::Ipv4 && self.address.len() == 4 {
             Some([
@@ -45,8 +55,11 @@ impl ManagementAddress<'_> {
 /// An organisationally specific TLV, undecoded.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Org<'a> {
+    /// Whose TLV it is: see [`oui`].
     pub oui: [u8; 3],
+    /// Which of that organisation's TLVs it is.
     pub subtype: u8,
+    /// What follows the subtype.
     pub data: &'a [u8],
 }
 
@@ -56,35 +69,54 @@ pub enum OrgTlv<'a> {
     /// IEEE 802.1 subtype 1: the port's untagged VLAN (0 = the port has none).
     PortVlanId(u16),
     /// IEEE 802.1 subtype 2 (802.1Q-2022 D.2.2). `flags` are bits from [`crate::protocol_vlan`].
-    PortAndProtocolVlanId { flags: u8, vlan: u16 },
+    PortAndProtocolVlanId {
+        /// Whether such VLANs are supported and enabled.
+        flags: u8,
+        /// The VLAN; 0 = none.
+        vlan: u16,
+    },
     /// IEEE 802.1 subtype 4: the first octets of a protocol's frames, enough to recognise it
     /// (spanning tree, LACP, ...).
     ProtocolIdentity(&'a [u8]),
     /// IEEE 802.1 subtype 3: a VLAN the port is a member of, with its name (0 to 32 octets).
-    VlanName { vlan: u16, name: &'a [u8] },
+    VlanName {
+        /// The VLAN.
+        vlan: u16,
+        /// Its name.
+        name: &'a [u8],
+    },
     /// IEEE 802.1 subtype 5: a CRC-32 over the port's VLAN usage table, for spotting two ends
     /// of a link that disagree about it.
     VidUsageDigest(u32),
     /// IEEE 802.1 subtype 6: the VLAN the sender's management address is in (0 = none set).
     ManagementVid(u16),
-    /// IEEE 802.3 subtype 1. `autoneg` are bits from [`crate::autoneg`]; `pmd_caps` is what is
-    /// advertised, bits from [`crate::pmd`]; `mau_type` is the mode in use.
+    /// IEEE 802.3 subtype 1. The link's speed and duplex.
     MacPhy {
+        /// Bits from [`crate::autoneg`].
         autoneg: u8,
+        /// What is advertised: bits from [`crate::pmd`].
         pmd_caps: u16,
+        /// The mode in use.
         mau_type: MauType,
     },
-    /// IEEE 802.3 subtype 2 (PoE), first three bytes. `support` are bits from
-    /// [`crate::mdi_power`]. Later 802.3at/bt fields are in `more`.
+    /// IEEE 802.3 subtype 2 (PoE).
     PowerViaMdi {
+        /// Bits from [`crate::mdi_power`].
         support: u8,
+        /// Which pairs carry the power, as sent.
         power_pair: u8,
+        /// The power class, as sent.
         class: u8,
+        /// The fields 802.3at and 802.3bt added, undecoded.
         more: &'a [u8],
     },
-    /// IEEE 802.3 subtype 3, or IEEE 802.1 subtype 7 where it moved to. `status` bit 0 =
-    /// capable, bit 1 = in an aggregation.
-    LinkAggregation { status: u8, port_id: u32 },
+    /// IEEE 802.3 subtype 3, or IEEE 802.1 subtype 7 where it moved to.
+    LinkAggregation {
+        /// Bit 0 = capable of it, bit 1 = in an aggregation.
+        status: u8,
+        /// The aggregated port's identifier.
+        port_id: u32,
+    },
     /// IEEE 802.3 subtype 4.
     MaxFrameSize(u16),
     /// Not decoded: a subtype this crate doesn't know, one too short for its fields, or one
@@ -96,19 +128,30 @@ pub enum OrgTlv<'a> {
 /// A decoded TLV.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Tlv<'a> {
+    /// End Of LLDPDU.
     End,
+    /// Which device sent the frame.
     ChassisId(ChassisId<'a>),
+    /// Which of its ports it was sent from.
     PortId(PortId<'a>),
+    /// Seconds the information is good for; 0 = the sender is going away.
     Ttl(u16),
+    /// Text.
     PortDescription(&'a [u8]),
+    /// Text.
     SystemName(&'a [u8]),
+    /// Text.
     SystemDescription(&'a [u8]),
     /// Bit masks from [`crate::capability`].
     Capabilities {
+        /// What the device can do.
         supported: u16,
+        /// What of that is on.
         enabled: u16,
     },
+    /// An address to manage the device at.
     ManagementAddress(ManagementAddress<'a>),
+    /// An organisationally specific TLV, for [`Org::decode`].
     Org(Org<'a>),
     /// A type number the standard reserves (9 to 126).
     Unknown(RawTlv<'a>),
@@ -240,6 +283,7 @@ impl<'a> RawTlv<'a> {
 }
 
 impl<'a> Org<'a> {
+    /// The typed view, or [`OrgTlv::Other`] where there isn't one.
     pub fn decode(&self) -> OrgTlv<'a> {
         let d = self.data;
         match (self.oui, self.subtype) {

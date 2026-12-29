@@ -8,16 +8,25 @@
 /// What kind of identifier a Chassis ID is (Table 8-2).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ChassisIdSubtype {
+    /// `entPhysicalAlias` of a chassis (1).
     ChassisComponent,
+    /// `ifAlias` (2).
     InterfaceAlias,
+    /// `entPhysicalAlias` of a port or backplane (3).
     PortComponent,
+    /// A MAC address (4).
     MacAddress,
+    /// A network address, its [`AddressFamily`] number first (5).
     NetworkAddress,
+    /// `ifName` (6).
     InterfaceName,
+    /// Whatever the sender chose (7).
     LocallyAssigned,
+    /// A number without a name here.
     Other(u8),
 }
 impl ChassisIdSubtype {
+    /// The name for the wire's number.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::ChassisComponent,
@@ -30,6 +39,7 @@ impl ChassisIdSubtype {
             n => Self::Other(n),
         }
     }
+    /// The number on the wire.
     pub fn number(self) -> u8 {
         match self {
             Self::ChassisComponent => 1,
@@ -47,16 +57,25 @@ impl ChassisIdSubtype {
 /// What kind of identifier a Port ID is (Table 8-3). The numbers are not the Chassis ID's.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum PortIdSubtype {
+    /// `ifAlias` (1).
     InterfaceAlias,
+    /// `entPhysicalAlias` of a port or backplane (2).
     PortComponent,
+    /// A MAC address (3).
     MacAddress,
+    /// A network address, its [`AddressFamily`] number first (4).
     NetworkAddress,
+    /// `ifName` (5).
     InterfaceName,
+    /// A DHCP relay agent's circuit ID, as in RFC 3046 (6).
     AgentCircuitId,
+    /// Whatever the sender chose (7).
     LocallyAssigned,
+    /// A number without a name here.
     Other(u8),
 }
 impl PortIdSubtype {
+    /// The name for the wire's number.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::InterfaceAlias,
@@ -69,6 +88,7 @@ impl PortIdSubtype {
             n => Self::Other(n),
         }
     }
+    /// The number on the wire.
     pub fn number(self) -> u8 {
         match self {
             Self::InterfaceAlias => 1,
@@ -87,12 +107,17 @@ impl PortIdSubtype {
 /// `All802` is a MAC address.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum AddressFamily {
+    /// IPv4 (1).
     Ipv4,
+    /// IPv6 (2).
     Ipv6,
+    /// A MAC address (6).
     All802,
+    /// A number without a name here.
     Other(u8),
 }
 impl AddressFamily {
+    /// The name for the wire's number.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::Ipv4,
@@ -101,6 +126,7 @@ impl AddressFamily {
             n => Self::Other(n),
         }
     }
+    /// The number on the wire.
     pub fn number(self) -> u8 {
         match self {
             Self::Ipv4 => 1,
@@ -114,12 +140,17 @@ impl AddressFamily {
 /// How a Management Address TLV's interface number is to be read (8.5.9.5).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum InterfaceNumbering {
+    /// The sender doesn't say (1).
     Unknown,
+    /// An `ifIndex` (2).
     IfIndex,
+    /// A system port number (3).
     SystemPortNumber,
+    /// A number without a name here.
     Other(u8),
 }
 impl InterfaceNumbering {
+    /// The name for the wire's number.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::Unknown,
@@ -128,6 +159,7 @@ impl InterfaceNumbering {
             n => Self::Other(n),
         }
     }
+    /// The number on the wire.
     pub fn number(self) -> u8 {
         match self {
             Self::Unknown => 1,
@@ -143,16 +175,25 @@ impl InterfaceNumbering {
 /// with the link down.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum MauType {
+    /// No mode, or none known (0).
     Unknown,
+    /// 10BASE-T, half duplex (10).
     Base10THalf,
+    /// 10BASE-T, full duplex (11).
     Base10TFull,
+    /// 100BASE-TX, half duplex (15).
     Base100TxHalf,
+    /// 100BASE-TX, full duplex (16).
     Base100TxFull,
+    /// 1000BASE-T, half duplex (29).
     Base1000THalf,
+    /// 1000BASE-T, full duplex (30).
     Base1000TFull,
+    /// A number without a name here.
     Other(u16),
 }
 impl MauType {
+    /// The name for the wire's number.
     pub fn from_number(n: u16) -> Self {
         match n {
             0 => Self::Unknown,
@@ -165,6 +206,7 @@ impl MauType {
             n => Self::Other(n),
         }
     }
+    /// The number on the wire.
     pub fn number(self) -> u16 {
         match self {
             Self::Unknown => 0,
@@ -181,81 +223,128 @@ impl MauType {
 
 /// TLV type numbers.
 pub mod kind {
+    /// End Of LLDPDU.
     pub const END: u8 = 0;
+    /// Chassis ID.
     pub const CHASSIS_ID: u8 = 1;
+    /// Port ID.
     pub const PORT_ID: u8 = 2;
+    /// Time To Live.
     pub const TTL: u8 = 3;
+    /// Port Description.
     pub const PORT_DESCRIPTION: u8 = 4;
+    /// System Name.
     pub const SYSTEM_NAME: u8 = 5;
+    /// System Description.
     pub const SYSTEM_DESCRIPTION: u8 = 6;
+    /// System Capabilities.
     pub const CAPABILITIES: u8 = 7;
+    /// Management Address.
     pub const MANAGEMENT_ADDRESS: u8 = 8;
+    /// Organisationally specific.
     pub const ORG: u8 = 127;
 }
 
 /// Organisationally unique identifiers of the standard TLV sets.
 pub mod oui {
+    /// IEEE 802.1: subtypes in [`dot1`](crate::dot1).
     pub const IEEE_8021: [u8; 3] = [0x00, 0x80, 0xC2];
+    /// IEEE 802.3: subtypes in [`dot3`](crate::dot3).
     pub const IEEE_8023: [u8; 3] = [0x00, 0x12, 0x0F];
+    /// TIA's LLDP-MED. This crate hands its TLVs back undecoded.
     pub const TIA_MED: [u8; 3] = [0x00, 0x12, 0xBB];
 }
 
 /// Subtypes of the IEEE 802.1 organisationally specific TLVs (802.1Q Annex D).
 pub mod dot1 {
+    /// Port VLAN ID.
     pub const PORT_VLAN_ID: u8 = 1;
+    /// Port And Protocol VLAN ID.
     pub const PORT_AND_PROTOCOL_VLAN_ID: u8 = 2;
+    /// VLAN Name.
     pub const VLAN_NAME: u8 = 3;
+    /// Protocol Identity.
     pub const PROTOCOL_IDENTITY: u8 = 4;
+    /// VID Usage Digest.
     pub const VID_USAGE_DIGEST: u8 = 5;
+    /// Management VID.
     pub const MANAGEMENT_VID: u8 = 6;
+    /// Link Aggregation, moved here from IEEE 802.3.
     pub const LINK_AGGREGATION: u8 = 7;
 }
 
 /// Subtypes of the IEEE 802.3 organisationally specific TLVs (802.3 clause 79).
 pub mod dot3 {
+    /// MAC/PHY Configuration/Status.
     pub const MAC_PHY: u8 = 1;
+    /// Power Via MDI (PoE).
     pub const POWER_VIA_MDI: u8 = 2;
+    /// Link Aggregation, deprecated in favour of the IEEE 802.1 one.
     pub const LINK_AGGREGATION: u8 = 3;
+    /// Maximum Frame Size.
     pub const MAX_FRAME_SIZE: u8 = 4;
 }
 
 /// System capability bits (Capabilities TLV).
 pub mod capability {
+    /// Something not listed here.
     pub const OTHER: u16 = 0x0001;
+    /// Repeater.
     pub const REPEATER: u16 = 0x0002;
+    /// Bridge (a switch).
     pub const BRIDGE: u16 = 0x0004;
+    /// Wireless access point.
     pub const WLAN_AP: u16 = 0x0008;
+    /// Router.
     pub const ROUTER: u16 = 0x0010;
+    /// Telephone.
     pub const TELEPHONE: u16 = 0x0020;
+    /// DOCSIS cable device.
     pub const DOCSIS: u16 = 0x0040;
+    /// An end station and nothing else: not to be combined with another bit.
     pub const STATION_ONLY: u16 = 0x0080;
+    /// C-VLAN component of a bridge.
     pub const C_VLAN: u16 = 0x0100;
+    /// S-VLAN component of a bridge.
     pub const S_VLAN: u16 = 0x0200;
+    /// Two-port MAC relay.
     pub const TPMR: u16 = 0x0400;
 }
 
 /// Bits of the MAC/PHY TLV's auto-negotiation octet.
 pub mod autoneg {
+    /// The port can auto-negotiate.
     pub const SUPPORTED: u8 = 0x01;
+    /// Auto-negotiation is on.
     pub const ENABLED: u8 = 0x02;
 }
 
 /// What a PHY advertises, in the MAC/PHY TLV: the IANA MAU MIB's capability bits
 /// (`IANAifMauAutoNegCapBits`), which number from the top bit.
 pub mod pmd {
+    /// 10BASE-T, half duplex.
     pub const BASE_10T: u16 = 0x4000;
+    /// 10BASE-T, full duplex.
     pub const BASE_10T_FULL: u16 = 0x2000;
+    /// 100BASE-TX, half duplex.
     pub const BASE_100TX: u16 = 0x0800;
+    /// 100BASE-TX, full duplex.
     pub const BASE_100TX_FULL: u16 = 0x0400;
+    /// Pause, on a full-duplex link.
     pub const PAUSE: u16 = 0x0080;
+    /// Asymmetric pause, on a full-duplex link.
     pub const ASYMMETRIC_PAUSE: u16 = 0x0040;
+    /// 1000BASE-T, half duplex.
     pub const BASE_1000T: u16 = 0x0002;
+    /// 1000BASE-T, full duplex.
     pub const BASE_1000T_FULL: u16 = 0x0001;
 }
 
 /// Bits of the Port And Protocol VLAN ID TLV's flags octet.
 pub mod protocol_vlan {
+    /// The port supports port and protocol VLANs.
     pub const SUPPORTED: u8 = 0x02;
+    /// They are enabled on it.
     pub const ENABLED: u8 = 0x04;
 }
 
@@ -263,7 +352,9 @@ pub mod protocol_vlan {
 pub mod mdi_power {
     /// This end sources power (it is the PSE, not the powered device).
     pub const PSE: u8 = 0x01;
+    /// The port supports power over the cable.
     pub const SUPPORTED: u8 = 0x02;
+    /// It is enabled.
     pub const ENABLED: u8 = 0x04;
 }
 
