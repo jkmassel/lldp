@@ -1,4 +1,4 @@
-//! Behaviour on specific frames: three as real devices send them, and hand-made edge cases.
+//! Behaviour on specific frames: three from real devices, and hand-made edge cases.
 mod common;
 use common::{EERO, M4250_ACCESS, M4250_TRUNK, unhex};
 use lldp_wire::*;
@@ -446,7 +446,7 @@ fn builder_edge_cases() {
             .finish(),
         Err(Error::MissingMandatory)
     );
-    // what may appear once appears once; a shutdown frame carries nothing optional
+    // a TLV allowed only once can't be added twice, and a shutdown frame can't hold optional TLVs
     assert_eq!(
         Builder::new(&mut buf, [0; 6])
             .chassis_mac([0; 6])

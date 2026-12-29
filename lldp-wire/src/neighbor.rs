@@ -1,4 +1,4 @@
-//! A fixed-size digest of one received frame.
+//! A fixed-size summary of one received frame.
 use crate::{
     AddressFamily, ChassisIdSubtype, Error, Frame, OrgTlv, PortIdSubtype, RawTlv, Tlv, kind,
     mdi_power,
@@ -25,14 +25,16 @@ impl<const N: usize> Text<N> {
         t.push(s);
         t
     }
-    /// For text TLVs: some senders (Extreme, for one) include the terminating NUL in the value.
+    /// For text TLVs: some senders, such as Extreme, include the terminating NUL in the value.
     fn from_text(mut s: &[u8]) -> Self {
         while let [rest @ .., 0] = s {
             s = rest;
         }
         Self::from(s)
     }
-    /// The text as it came: usually UTF-8, but nothing checks that it is.
+    /// The text, cut to `N` bytes. Names and descriptions also lose any NULs at the end. It is
+    /// usually UTF-8, but may not be: the sender may use something else, or the cut may fall
+    /// inside a character.
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.get(..self.len as usize).unwrap_or_default()
     }
@@ -63,46 +65,51 @@ pub const VLAN_NAME_LEN: usize = 32;
 /// Everything is copied out of the frame, so this can be kept after the frame is gone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Neighbor {
-    /// As text: a MAC address as `aa:bb:cc:dd:ee:ff`, an IPv4 address dotted, anything else as sent.
+    /// Which device this is. A MAC address is written `aa:bb:cc:dd:ee:ff`, and an IPv4 address
+    /// `192.0.2.1`. Anything else is the bytes sent, which may not be text.
     pub chassis_id: Text<ID_LEN>,
-    /// Likewise. On a switch this is its name for the port we are plugged into.
+    /// Which of its ports this is, in the same form. On a switch, this is its name for the port
+    /// we are plugged into.
     pub port_id: Text<ID_LEN>,
-    /// Seconds this stays valid from when it was received; 0 = the sender is going away.
+    /// Seconds this stays valid from when it was received; 0 = the sender is stopping.
     pub ttl: u16,
-    /// What the sender says of the port; empty if it sent nothing.
+    /// The sender's description of the port; empty if it sent nothing.
     pub port_description: Text<NAME_LEN>,
     /// The device's name; empty if it sent none.
     pub system_name: Text<NAME_LEN>,
     /// What the device is, often its model and software version; empty if it sent nothing.
     pub system_description: Text<DESCRIPTION_LEN>,
-    /// The first IPv4 management address; 0.0.0.0 = none sent.
+    /// The first IPv4 management address; 0.0.0.0 = none. Other kinds, such as IPv6, are not kept
+    /// here: find them with [`Frame::tlvs`].
     pub management_ip: [u8; 4],
-    /// The port's untagged VLAN (IEEE 802.1 Port VLAN ID); 0 = not sent.
+    /// The VLAN of frames without a VLAN tag on this port (IEEE 802.1 Port VLAN ID); 0 = the port
+    /// has none, or the sender didn't say.
     pub port_vlan: u16,
     /// That VLAN's name, if the sender lists it.
     pub port_vlan_name: Text<VLAN_NAME_LEN>,
-    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none (or sent a
-    /// literal 0, as some AV-over-IP encoders do).
+    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none, or sent 0, as
+    /// some AV-over-IP encoders do.
     pub max_frame_size: u16,
-    /// The sender says it can source power on this port (IEEE 802.3 Power via MDI, PSE).
+    /// The sender says its port is the kind that supplies power (a PSE, IEEE 802.3 Power Via MDI).
+    /// For whether PoE is supported and enabled on it, see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
     pub power_sourcing: bool,
-    /// A hash of the complete chassis ID and port ID (subtypes included). The text above is
-    /// cut to `ID_LEN`; identity is decided on the whole identifiers, as the standard defines
-    /// it (the "MSAP identifier", 9.2.7.7.1).
+    /// A hash of the complete chassis ID and port ID (subtypes included). The text above is cut to
+    /// `ID_LEN`, but the standard identifies a neighbour by its whole chassis ID and port ID (the
+    /// "MSAP identifier", 9.2.7.7.1).
     msap: u64,
 }
 
 impl Neighbor {
-    /// Digest a frame. Optional TLVs the standard says to discard (in error, over-long, or cut
-    /// off by the end of the frame) are left out, and so is everything after a time-to-live of
-    /// zero.
+    /// Summarise a frame. Optional TLVs that the standard says to discard are left out: those in
+    /// error, too long, or cut off by the end of the frame. So is everything after a time-to-live
+    /// of zero, or after a Management Address TLV of the wrong length.
     ///
     /// # Errors
     ///
     /// Those of [`Frame::validate`].
     pub fn from_frame(frame: &Frame) -> Result<Neighbor, Error> {
         let mut n = Neighbor::default();
-        // The identity comes from the first two TLVs, which validation has vouched for.
+        // The identity comes from the first two TLVs, which validation has checked.
         let mut ids = frame.tlvs();
         let (chassis, port) = (ids.next(), ids.next());
         n.ttl = frame.walk(|tlv| match tlv {
@@ -158,7 +165,7 @@ impl Neighbor {
         }
         Ok(n)
     }
-    /// Digest a raw Ethernet frame.
+    /// Summarise a raw Ethernet frame.
     ///
     /// # Errors
     ///
@@ -167,17 +174,18 @@ impl Neighbor {
         Self::from_frame(&Frame::new(bytes)?)
     }
 
-    /// Same device and port? (To keep to one neighbour when several are heard.) Decided on
-    /// the complete chassis and port identifiers, not on the text digests.
+    /// Whether both are the same device and port. Use this to follow one neighbour when several
+    /// are heard. It compares a 64-bit hash of the whole chassis and port IDs, and the text kept
+    /// of each.
     pub fn same_port(&self, other: &Neighbor) -> bool {
         self.msap == other.msap
             && self.chassis_id == other.chassis_id
             && self.port_id == other.port_id
     }
-    /// Same device and port, and no sign that the port's VLAN changed: the two announce the
-    /// same port VLAN, or at least one of them announces none. (A frame can lack the VLAN
-    /// TLV for reasons other than a move: the sender may not send one, or the frame may have
-    /// been cut short, which the standard still accepts.)
+    /// Whether both are the same device and port, with no sign that the port's VLAN changed: they
+    /// give the same port VLAN, or at least one of them gives none. (A missing VLAN TLV doesn't
+    /// mean a move: the sender may not send one, or the frame may have been cut short, which the
+    /// standard still accepts.)
     pub fn same_attachment(&self, other: &Neighbor) -> bool {
         self.same_port(other)
             && (self.port_vlan == other.port_vlan || self.port_vlan == 0 || other.port_vlan == 0)

@@ -1,10 +1,18 @@
 # lldp-wire
 
-LLDP (IEEE 802.1AB) frames for firmware: a parser and a builder with no `std`, no allocation,
-no dependencies, and no panics on any input.
+A `no_std` parser and builder for LLDP (IEEE 802.1AB) frames. It doesn't allocate, has no
+dependencies, and doesn't panic on any input.
 
-Its companion, [`lldp-agent`](https://github.com/jkmassel/lldp/tree/main/lldp-agent), is the rest
-of the protocol: the neighbour table, and when a frame is due.
+Network devices send LLDP frames to tell the device at the other end of the cable who they are.
+With this crate you can:
+
+- find out which switch, port and VLAN a cable goes to;
+- map a network, or check its cabling, from the frames you hear;
+- build the frame that makes your own device show up by name in the switch's list of neighbours.
+
+If your device should announce itself all the time and keep track of its neighbours, use
+[`lldp-agent`](https://github.com/jkmassel/lldp/tree/main/lldp-agent) as well. It keeps the table
+of neighbours and tells you when to send.
 
 ## Example
 
@@ -18,57 +26,34 @@ let mut frame = Builder::new(&mut buf, mac);
 frame.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1");
 let len = frame.finish().unwrap();
 
-// read one: here, the same
+// read a frame: here, the same one
 let n = Neighbor::parse(&buf[..len]).unwrap();
 assert_eq!(n.system_name.as_bytes(), b"unit-1");
 assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
 ```
 
-More in [`examples/`](https://github.com/jkmassel/lldp/tree/main/lldp-wire/examples): `parse` (a
-received frame), `build` (a fuller announcement) and `tlvs` (each TLV in a frame).
+There are more in [`examples/`](https://github.com/jkmassel/lldp/tree/main/lldp-wire/examples).
 
 ## What's in it
 
-- `Frame` / `Frame::tlvs()`: walk the raw TLVs of a received Ethernet frame; `Frame::validate()`
-  applies the standard's rules (the three mandatory TLVs first, nothing running past the end).
-- `RawTlv::decode()` / `Org::decode()`: typed views of the basic TLVs and of the IEEE 802.1
-  (port VLAN, VLAN names) and 802.3 (MAC/PHY status, PoE, link aggregation, frame size) ones.
-  Anything else is handed back undecoded.
-- `Neighbor`: a fixed-size, owned digest of one frame: who is at the other end of the cable,
-  which of its ports, which VLAN.
-- `Builder`: write a frame into a buffer.
-- The numbers the fields are coded in, by name. Fields that pick one of a set are enums
-  (`ChassisIdSubtype`, `PortIdSubtype`, `AddressFamily`, `InterfaceNumbering`, `MauType`), each
-  with an `Other(n)` so a received frame is read without loss. Bit sets (`capability`, `pmd`,
-  `autoneg`, `protocol_vlan`, `mdi_power`) and TLV numbers (`kind`, `dot1`, `dot3`, `oui`) are
-  constants.
+An LLDP frame is a list of TLVs. A TLV is one field: its type, its length and its value.
+
+- `Neighbor` is a summary of one frame: which device sent it, from which port, in which VLAN. It is
+  a copy, so you can keep it after the frame is gone. Start here.
+- `Frame::tlvs()` gives you every TLV in a frame, and `Frame::validate()` checks a frame against
+  the standard's rules.
+- `RawTlv::decode()` and `Org::decode()` turn a TLV into typed fields. They know the basic TLVs, the
+  main IEEE 802.1 ones (such as port VLAN and VLAN names) and the main IEEE 802.3 ones (link speed,
+  basic PoE, link aggregation, frame size). You get everything else as bytes.
+- `Builder` writes a frame into a buffer.
 
 ## Tests
 
-`cargo test` runs:
-
-- `tests/spec.rs`: one test per rule of IEEE Std 802.1AB-2016 (and the 802.1/802.3 TLV annexes
-  of 802.1Q-2022 and 802.3-2022), named by clause. What the crate accepts, refuses and sends follows it.
-  [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
-  what was and wasn't checked; the standards themselves are not in the tree (`spec/.gitignore`).
-- `tests/frames.rs`: specific frames and edge cases, including a Netgear M4250's and an eero
-  router's frames (as captured, with the addresses and names in them made up).
-- `tests/corpus.rs`: every truncation of every frame it has, and about 220,000 mutated variants,
-  are fed through the parser, and each accepted frame is rebuilt with `Builder` and must digest
-  the same. It always has the three frames above. `tools/fetch_corpus.sh` gets 24 more from
-  tcpdump's and lldpd's tests, malformed ones their fuzzers found among them; these are not in the
-  repository, and their decode is compared with a reviewed one. The tests say when they ran
-  without them.
-- the examples here and in the crate documentation.
-
-`tools/compare_tcpdump.py` checks the digests against tcpdump's own decode of the
-same pcaps, TLV by TLV (types, lengths, and the values both print). Run it after regenerating
-them (`LLDP_BLESS=1 cargo test`); it needs `tcpdump` on the path.
-
-`tools/fetch_corpus.sh` downloads tcpdump's and lldpd's captures, at the commits
-`testdata/SOURCES.txt` names, with their licences (tcpdump: BSD-3-Clause, lldpd: ISC).
-
-`cargo run -p lldp-wire --example lldp_dump [file ...]` prints the digest of any pcap or raw frame.
+In the repository, `cargo test` checks each rule of the standard, frames from real devices, and
+about 220,000 damaged copies of those frames. To test against other projects' captures too, first
+download them with `tools/fetch_corpus.sh`.
+[`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists each
+rule, the test for it, and what was not checked.
 
 ## Licence
 

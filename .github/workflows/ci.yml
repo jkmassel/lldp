@@ -19,6 +19,12 @@ jobs:
       - run: rustup target add thumbv6m-none-eabi
       - run: lldp-wire/tools/fetch_corpus.sh
       - run: cargo test
+      - name: compare the parser with tcpdump on every capture
+        if: matrix.toolchain == 'stable'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy tcpdump
+          LLDP_BLESS=1 cargo test -p lldp-wire --test corpus
+          python3 lldp-wire/tools/compare_tcpdump.py
       - name: run every example
         run: |
           for f in lldp-*/examples/*.rs; do
@@ -35,3 +41,15 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: cargo clippy --workspace --all-targets -- -D warnings
         if: matrix.toolchain == 'stable'
+      - name: build both crates from what would be published
+        if: matrix.toolchain == 'stable'
+        run: cargo package -p lldp-wire -p lldp-agent
+  lldpd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update -q && sudo apt-get install -qy lldpd tcpdump
+      - run: sudo systemctl stop lldpd   # the script starts its own
+      - run: cargo build -p lldp-wire --examples
+      - run: sudo python3 lldp-wire/tools/interop_lldpd.py

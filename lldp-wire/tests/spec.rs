@@ -6,11 +6,11 @@
 //! (tests named `q_d2_1` for D.2.1) and IEEE Std 802.3-2022 Clause 79 (`e79_3_1` for 79.3.1),
 //! the current editions of the documents the 2016 edition points to.
 //!
-//! A rule the crate doesn't follow yet goes in as an `#[ignore]`d test whose reason names the
-//! clause, and loses the `#[ignore]` when the crate conforms.
+//! Where the crate differs from the standard on purpose, the test checks what the crate does, and
+//! `spec/README.md` gives the reason.
 //!
-//! Frames here are assembled byte by byte, not with `Builder`, so the parser is checked against
-//! the standard's figures and not against the crate's own idea of them.
+//! Frames here are assembled byte by byte, not with `Builder`, so that a mistake made in both
+//! the builder and the parser can't go unnoticed.
 use lldp_wire::*;
 
 const SRC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
@@ -170,7 +170,7 @@ fn c7_4_b_other_ethertypes_are_not_lldp() {
             Some(Error::NotLldp)
         );
     }
-    // the addresses and the type, and not a byte after them, are a frame all the same: one with no TLV in it
+    // a header with nothing after it still counts as a frame, with no TLVs
     let whole = lldpdu(&[]);
     let bare = Frame::new(&whole[..14]).unwrap();
     assert_eq!(
@@ -628,7 +628,7 @@ fn c8_5_tlvs_an_lldpdu_may_hold_only_once_are_not_built_twice() {
         })
         .is_ok()
     );
-    // and it is the address that may not be sent twice, whatever is said after it of the interface
+    // the same address may not be sent twice, even if the interface fields after it differ
     let management =
         |numbering: u8| [&[5u8, 1, 10, 0, 0, 1][..], &[numbering, 0, 0, 0, 1, 0]].concat();
     assert_eq!(
@@ -1556,8 +1556,8 @@ fn q_d2_1_port_vlan_id() {
 #[test]
 fn q_d2_1_a_port_vlan_id_that_no_port_may_have_is_reported_as_sent() {
     // Table 9-2 reserves VID FFF, which "shall not be configured as a PVID". Annex D gives a
-    // receiver no error rule for it, and a Ubiquiti switch has been seen to send it, so the value
-    // is passed on as it came.
+    // receiver no error rule for it, and at least one Ubiquiti switch sends it, so the value is
+    // reported as sent.
     assert_eq!(org_of(DOT1, 1, &[0x0F, 0xFF]), OrgTlv::PortVlanId(4095));
     let n = Neighbor::parse(&lldpdu(&[org(DOT1, 1, &[0x0F, 0xFF]), tlv(5, b"sw")])).unwrap();
     assert_eq!((n.port_vlan, text(n.system_name.as_bytes())), (4095, "sw"));

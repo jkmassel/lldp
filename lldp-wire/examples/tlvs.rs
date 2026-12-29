@@ -1,16 +1,18 @@
-//! Walk a frame TLV by TLV, for what `Neighbor` leaves out: PoE, link speed, a vendor's own TLVs.
+//! Walk a frame TLV by TLV, for what `Neighbor` leaves out: link speed, or a vendor's own TLVs.
 //!
 //!     cargo run -p lldp-wire --example tlvs
 use lldp_wire::{Builder, Error, Frame, MauType, OrgTlv, Tlv, autoneg};
 
 fn print_tlvs(bytes: &[u8]) -> Result<(), Error> {
     let frame = Frame::new(bytes)?;
-    // `tlvs` checks nothing but lengths; this applies the standard's rules to the whole frame
+    // `tlvs` checks only lengths; this checks the whole frame against the standard's rules
     let ttl = frame.validate()?;
     println!("from {:02x?}, good for {ttl} s", frame.source());
 
     for tlv in frame.tlvs() {
-        match tlv?.decode() {
+        // an optional TLV cut off by the end of the frame: the ones before it still count
+        let Ok(tlv) = tlv else { break };
+        match tlv.decode() {
             Ok(Tlv::SystemName(name)) => println!("name: {}", String::from_utf8_lossy(name)),
             Ok(Tlv::Org(org)) => match org.decode() {
                 OrgTlv::PortVlanId(vlan) => println!("VLAN {vlan}"),
@@ -21,7 +23,7 @@ fn print_tlvs(bytes: &[u8]) -> Result<(), Error> {
                 } => {
                     println!("{mau_type:?}, negotiated: {}", a & autoneg::ENABLED != 0)
                 }
-                // one this crate doesn't know comes back whole
+                // a TLV this crate doesn't know: its bytes are in `org.data`
                 OrgTlv::Other => println!(
                     "{:02x?} subtype {}: {:02x?}",
                     org.oui, org.subtype, org.data
@@ -30,7 +32,10 @@ fn print_tlvs(bytes: &[u8]) -> Result<(), Error> {
             },
             Ok(Tlv::End) => break,
             Ok(other) => println!("{other:?}"),
-            // one bad TLV doesn't spoil the rest
+            // a management address of the wrong length: the standard says to ignore it and all
+            // that follows
+            Err(Error::BadLength(_)) => break,
+            // any other bad TLV here is skipped, and the rest still count
             Err(e) => println!("skipped: {e:?}"),
         }
     }

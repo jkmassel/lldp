@@ -1,4 +1,4 @@
-//! An agent in a device's main loop, plugged into a pretend switch that is itself an agent.
+//! An agent in a device's main loop, connected to a simulated switch that also runs an agent.
 //!
 //!     cargo run -p lldp-agent --example main_loop
 use lldp_agent::lldp_wire::Builder;
@@ -19,8 +19,8 @@ impl Device {
         }
     }
 
-    /// One pass of the main loop: a received frame, if there is one, in; a frame to send, if one
-    /// is due, out.
+    /// One pass of the main loop. Takes the received frame, if any, and returns the frame to send,
+    /// if one is due.
     fn step(&mut self, received: Option<&[u8]>, now_ms: u64) -> Option<Vec<u8>> {
         if let Some(frame) = received
             && self.agent.receive(frame, now_ms) == Received::Inserted
@@ -48,7 +48,7 @@ fn main() {
     let mut unit = Device::new([0x00, 0x00, 0x5E, 0x00, 0x53, 0x01], "unit-1");
     let mut switch = Device::new([0x00, 0x00, 0x5E, 0x00, 0x53, 0x10], "SWITCH-1");
 
-    // the cable between them, for 40 seconds, a pass every 100 ms
+    // 40 seconds with a cable between them, one pass every 100 ms
     let mut to_unit = None;
     for now_ms in (0..40_000).step_by(100) {
         let to_switch = unit.step(to_unit.as_deref(), now_ms);
@@ -57,8 +57,13 @@ fn main() {
     let heard = unit.agent.neighbors().next().expect("the switch").neighbor;
     assert_eq!(heard.system_name.as_bytes(), b"SWITCH-1");
 
-    // pull the cable: the neighbour is forgotten once its time to live is up
-    unit.agent.poll(40_000 + 121_000, false);
+    // pull the cable: the neighbour is deleted when its time to live runs out
+    let later = 40_000 + 121_000;
+    unit.agent.poll(later, false);
     assert!(unit.agent.is_empty());
+
+    // plug it in again: tell the agent, and a frame is due at once
+    unit.agent.link_up();
+    assert!(unit.step(None, later + 100).is_some());
     println!("counters: {:?}", unit.agent.stats());
 }

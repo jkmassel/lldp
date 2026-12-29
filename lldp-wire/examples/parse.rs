@@ -4,18 +4,18 @@
 use lldp_wire::Neighbor;
 
 fn main() {
-    // On a device this comes from the Ethernet driver: the whole frame, checksum left off.
+    // On a device this comes from the Ethernet driver: the whole frame, without its checksum.
     let frame = received();
 
     match Neighbor::parse(&frame) {
         Ok(n) => {
-            // names are bytes, as sent: usually UTF-8, but nobody promises it
+            // names are bytes, as sent: usually UTF-8, but not always
             println!(
                 "switch: {}",
                 String::from_utf8_lossy(n.system_name.as_bytes())
             );
             println!("port:   {}", String::from_utf8_lossy(n.port_id.as_bytes()));
-            println!("VLAN:   {}", n.port_vlan); // 0 = it didn't say
+            println!("VLAN:   {}", n.port_vlan); // 0 = none, or it didn't say
             assert_eq!((n.port_id.as_bytes(), n.port_vlan), (&b"0/12"[..], 20));
         }
         // not LLDP, or broken in a way the standard says to refuse

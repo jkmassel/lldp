@@ -1,17 +1,19 @@
 //! `lldp-agent` beside the [smoltcp](https://docs.rs/smoltcp) IP stack, on one Ethernet device.
 //!
-//! smoltcp drops frames that are neither IP nor ARP, and has no socket for them. So [`Tap`] goes
-//! between it and the device, and shows the agent each LLDP frame on its way past. Copy it into
-//! your project: it is small, and yours may want to do more there.
+//! smoltcp drops frames that are neither IP nor ARP, and has no socket for them. So [`Tap`] sits
+//! between smoltcp and the device, and shows the agent each LLDP frame that arrives. It is small:
+//! copy it into your project and change it as you need.
 //!
-//! The Ethernet controller has to let the frames through too: many drop multicast that wasn't
-//! asked for. Add [`NEAREST_BRIDGE`](lldp_agent::lldp_wire::NEAREST_BRIDGE) to its filter.
+//! Many Ethernet controllers drop multicast frames unless told to accept them. Add
+//! [`NEAREST_BRIDGE`](lldp_agent::lldp_wire::NEAREST_BRIDGE) to the controller's filter. Also call
+//! [`Agent::link_up`] each time the link comes up.
 use lldp_agent::Agent;
 use lldp_agent::lldp_wire::ETHERTYPE;
 use smoltcp::phy::{Device, DeviceCapabilities, PacketMeta, RxToken, TxToken};
 use smoltcp::time::Instant;
 
-/// A device whose LLDP frames are the agent's. Everything else goes through untouched.
+/// Wraps a device and shows the agent each LLDP frame it receives. Every frame, LLDP included,
+/// still goes on to smoltcp unchanged.
 pub struct Tap<D, const N: usize> {
     /// The device itself.
     pub device: D,
@@ -20,15 +22,20 @@ pub struct Tap<D, const N: usize> {
 }
 
 impl<D: Device, const N: usize> Tap<D, N> {
-    /// Send an announcement if one is due. Call this after each `Interface::poll`. `build`
-    /// writes the frame and returns its length, or `None` if it couldn't.
+    /// Send an announcement if one is due. Call this after each `Interface::poll`, and at least
+    /// every few hundred milliseconds even if smoltcp has nothing to do. While the device has no
+    /// room to send, old neighbours are not deleted either.
+    ///
+    /// `build` gets a buffer of 512 bytes and the time to live. It writes the frame and returns its
+    /// length, or `None` if it can't. The agent counts the frame as sent in both cases.
     pub fn poll_lldp(
         &mut self,
         now: Instant,
         link_up: bool,
         build: impl FnOnce(&mut [u8], u16) -> Option<usize>,
     ) {
-        // Room to send first: once the agent says a frame is due, it counts it as sent.
+        // Check that the device can send before asking the agent: when `poll` returns `true`, the
+        // agent has already counted the frame as sent.
         let Some(tx) = self.device.transmit(now) else {
             return;
         };
@@ -73,7 +80,7 @@ impl<D: Device, const N: usize> Device for Tap<D, N> {
     }
 }
 
-/// A received frame on its way to smoltcp, by way of the agent.
+/// A received frame that the agent sees before smoltcp does.
 pub struct TapRx<'a, R, const N: usize> {
     rx: R,
     agent: &'a mut Agent<N>,
@@ -98,7 +105,7 @@ fn millis(now: Instant) -> u64 {
     u64::try_from(now.total_millis()).unwrap_or(0)
 }
 
-// so that `cargo test` runs the example in the repository's README
+// so that `cargo test -p example-smoltcp` runs the example in the repository's README
 #[cfg(doctest)]
 #[doc = include_str!("../../../README.md")]
 struct Readme;

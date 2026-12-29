@@ -2,14 +2,31 @@
 
 [![CI](https://github.com/jkmassel/lldp/actions/workflows/ci.yml/badge.svg)](https://github.com/jkmassel/lldp/actions/workflows/ci.yml)
 
-Two crates for the Link Layer Discovery Protocol (IEEE 802.1AB), which network devices use to tell
-the device at the other end of the cable who they are. They were written for firmware (`no_std`, no
-allocation, no `unsafe`) and work as well in an ordinary program. They are tied to no network stack:
-frames go in and out as bytes.
+Network devices use the Link Layer Discovery Protocol (LLDP, IEEE 802.1AB) to tell the device at
+the other end of the cable who they are. This repository has two crates for it:
 
-- [`lldp-wire`](lldp-wire): reads and builds LLDP frames. No dependencies.
-- [`lldp-agent`](lldp-agent): the rest of the protocol for one port: the table of neighbours, and
-  when a frame of yours is due. You supply the network and the clock.
+- [`lldp-wire`](lldp-wire) reads and builds LLDP frames. It has no dependencies.
+- [`lldp-agent`](lldp-agent) does the rest of the protocol for one port. It keeps a table of
+  neighbours and tells you when to send a frame. You supply the network and the clock.
+
+Both are `no_std`, don't allocate and have no `unsafe` code. They don't depend on a network stack:
+frames go in and out as bytes. They work the same in a program on a server as on a
+microcontroller.
+
+## Where you would use them
+
+Use `lldp-wire` alone to read frames, or to build one now and then:
+
+- a tool that shows which switch, port and VLAN a cable goes to;
+- a program that maps a network, or checks its cabling, from the frames it hears;
+- a packet analyser, or tests for a device that speaks LLDP.
+
+Add `lldp-agent` when a device should take part in LLDP itself:
+
+- a sensor, camera, phone or access point that should show up by name in the switch's list of
+  neighbours;
+- a server or router that keeps track of what is connected to each of its ports;
+- a device that sets itself up according to the switch port or VLAN it is plugged into.
 
 ## Use
 
@@ -19,63 +36,75 @@ lldp-wire = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
 lldp-agent = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
 ```
 
+If you use `lldp-agent`, you can leave out the `lldp-wire` line: the agent includes it as
+`lldp_agent::lldp_wire`.
+
 To see which switch port you are plugged into:
 
 ```rust
 use lldp_wire::Neighbor;
 
-/// `frame` is a received Ethernet frame, from its destination address on.
+/// `frame` is a whole Ethernet frame, starting at the destination address.
 fn print_neighbor(frame: &[u8]) {
     if let Ok(n) = Neighbor::parse(frame) {
         let text = |t| String::from_utf8_lossy(t).into_owned();
+        // VLAN 0 means the port has none, or the switch didn't say
         println!("{} port {}, VLAN {}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()), n.port_vlan);
     }
 }
 ```
 
-More to run, each with `cargo run -p <crate> --example <name>`:
+There are more examples. Run one with `cargo run -p <crate> --example <name>`:
 
 | Example | Shows |
 | --- | --- |
 | [`lldp-wire`: `parse`](lldp-wire/examples/parse.rs) | which switch and port a frame came from |
-| [`lldp-wire`: `build`](lldp-wire/examples/build.rs) | the frame a small device announces itself with |
-| [`lldp-wire`: `tlvs`](lldp-wire/examples/tlvs.rs) | every TLV in a frame: link speed, PoE, a vendor's own |
-| [`lldp-agent`: `main_loop`](lldp-agent/examples/main_loop.rs) | hearing and announcing, from a device's main loop |
-| [`examples/smoltcp`](examples/smoltcp/src/lib.rs) | the agent beside the smoltcp IP stack (`cargo run -p example-smoltcp`; Rust 1.91) |
+| [`lldp-wire`: `build`](lldp-wire/examples/build.rs) | the frame a device announces itself with, and the one it sends before it stops |
+| [`lldp-wire`: `tlvs`](lldp-wire/examples/tlvs.rs) | every field in a frame, including link speed and a vendor's own fields |
+| [`lldp-wire`: `lldp_dump`](lldp-wire/examples/lldp_dump.rs) | the LLDP frames in a pcap file (add `-- file.pcap`) |
+| [`lldp-agent`: `main_loop`](lldp-agent/examples/main_loop.rs) | receiving and sending, from a device's main loop |
+| [`examples/smoltcp`](examples/smoltcp/src/lib.rs) | the agent beside the smoltcp IP stack (`cargo run -p example-smoltcp`; needs Rust 1.91) |
 
 `cargo doc --open` builds the full documentation.
 
 ## Status
 
-Version 0.1: in use in the firmware of one small network device. The API may still change. Neither
-crate is on crates.io yet. Rust 1.88 or later; raising that is a minor version. Changes are in
+This is version 0.1, and the API may still change. The crates are not on crates.io yet. They need
+Rust 1.88 or later; raising that minimum counts as a minor version change. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
-What it doesn't do:
+What the crates don't do:
 
-- send or receive anything itself: there is no daemon here, and no socket code;
-- LLDP-MED, DCBX and other vendors' TLVs, which are handed to you undecoded;
-- the SNMP MIB, or operation with IEEE 802.1X;
-- more than one port per `Agent`: run one for each.
+- send or receive anything themselves: there is no daemon and no socket code;
+- decode LLDP-MED, DCBX or vendors' own fields: you get those as bytes;
+- provide the SNMP MIB, or work with IEEE 802.1X;
+- handle more than one port per `Agent`: use one for each port.
 
 ## Tests
 
 ```sh
-lldp-wire/tools/fetch_corpus.sh   # optional: tcpdump's and lldpd's test captures, which are not kept here
+lldp-wire/tools/fetch_corpus.sh   # optional: downloads captures from other projects' tests
 cargo test
 ```
 
 The tests follow IEEE Std 802.1AB-2016 rule by rule.
 [`lldp-wire/spec/README.md`](lldp-wire/spec/README.md) lists each rule, the test for it, and what
-was not checked.
+was not checked. CI also checks the crates against other software:
+
+- the parser reads captures from the tests of tcpdump, lldpd, Wireshark and Zeek, and about 220,000
+  damaged copies of them;
+- [`compare_tcpdump.py`](lldp-wire/tools/compare_tcpdump.py) compares what we read from those
+  captures with what tcpdump reads;
+- [`interop_lldpd.py`](lldp-wire/tools/interop_lldpd.py) exchanges frames with a running lldpd.
 
 ## Contributing
 
-Issues and pull requests are welcome. Comments say what is true and why, not how it came about:
-that goes in the commit message. CI runs the tests, `cargo fmt --check` and `cargo clippy`.
-Please don't attach a capture of a network that isn't yours to share: LLDP frames carry device
-names, addresses and often serial numbers. Report security problems as [SECURITY.md](SECURITY.md)
-says.
+Issues and pull requests are welcome. Comments say what is true now and why. History goes in the
+commit message.
+
+Please don't attach a capture of a network that isn't yours to share: LLDP frames contain device
+names, addresses and often serial numbers. To report a security problem, see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 

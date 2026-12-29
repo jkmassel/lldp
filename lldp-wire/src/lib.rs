@@ -1,12 +1,36 @@
-//! LLDP (IEEE 802.1AB, Link Layer Discovery Protocol) frames: read them and build them.
+//! Read and build LLDP frames (IEEE 802.1AB, Link Layer Discovery Protocol). Network devices send
+//! them to tell the device at the other end of the cable who they are.
 //!
 //! `no_std`, no allocation, no dependencies, and no panics on any input: every access into a
-//! received frame is bounds-checked, and the tests run the parser over frames captured from real
-//! switches, some 220,000 broken variants of them, and (once fetched) the captures in tcpdump's
-//! and lldpd's test suites, their fuzzer-found malformed frames included.
+//! received frame is bounds-checked. What the crate accepts, refuses and sends follows IEEE Std
+//! 802.1AB-2016.
 //!
-//! What is accepted, refused and sent follows IEEE Std 802.1AB-2016; `tests/spec.rs` has a test
-//! per rule, named by clause.
+//! An LLDP frame is a list of TLVs. A TLV is one field: its type, its length and its value.
+//!
+//! # Example
+//!
+//! ```
+//! use lldp_wire::{Builder, Neighbor};
+//! let mut buf = [0u8; 128];
+//! let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+//! let mut b = Builder::new(&mut buf, mac);
+//! b.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1").management_ipv4([192, 0, 2, 53], 1);
+//! let len = b.finish().unwrap();
+//!
+//! let n = Neighbor::parse(&buf[..len]).unwrap();
+//! assert_eq!(n.system_name.as_bytes(), b"unit-1");
+//! assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
+//! ```
+//!
+//! # Reading and writing
+//!
+//! There are three ways to read a frame:
+//! - [`Neighbor`] is a summary of one frame: which device sent it, from which port, in which VLAN.
+//!   It is a copy, with a fixed size. Start here.
+//! - [`Frame::tlvs`] gives you every TLV in a frame, as bytes.
+//! - [`RawTlv::decode`] and [`Org::decode`] turn the TLVs this crate knows into typed fields.
+//!
+//! To write a frame, use [`Builder`].
 //!
 //! # The wire format
 //!
@@ -29,47 +53,26 @@
 //!                              +----------------+------------------+--------------------+
 //! ```
 //!
-//! The OUI and the subtype select the meaning: IEEE 802.1 for VLANs, IEEE 802.3 for the link, and
-//! so on. Bridges don't forward these frames, so a received one describes the device at the other
-//! end of the cable. (An unmanaged switch may not know that, and pass them on.)
+//! The OUI says which organisation defined the TLV, and the subtype says which of its TLVs it is.
+//! IEEE 802.1 has TLVs about VLANs, and IEEE 802.3 has TLVs about the link.
 //!
-//! # Levels
+//! Bridges don't forward frames sent to [`NEAREST_BRIDGE`], the usual address, so such a frame
+//! describes the device at the other end of the cable. (An unmanaged switch may forward them
+//! anyway.)
 //!
-//! Three levels, use whichever fits:
-//! - [`Frame`] and [`Frame::tlvs`]: walk the raw TLVs of a received frame.
-//! - [`RawTlv::decode`] and [`Org::decode`]: typed views of the TLVs this crate knows.
-//! - [`Neighbor`]: a fixed-size, owned digest of one frame (who is out there, which port, which
-//!   VLAN), for firmware that just wants the answer.
-//!
-//! And [`Builder`] to write a frame into a buffer.
-//!
-//! # Where it departs from the standard
+//! # Where it differs from the standard
 //!
 //! - **An IEEE 802.1 or 802.3 TLV longer than its fields is read, not discarded.** Read strictly,
-//!   802.1AB-2016 9.2.7.7.2 d) discards it. But those TLVs are extended by lengthening them, so
-//!   that would lose a neighbour's VLAN or PoE state the day a new edition appends a field. The
-//!   basic TLVs, whose lengths 802.1AB itself fixes, follow d).
-//! - **Link Aggregation is decoded with the deprecated IEEE 802.3 layout** under either OUI. IEEE
-//!   Std 802.1AX, which now defines it, was not checked.
+//!   802.1AB-2016 9.2.7.7.2 d) says to discard it. But new editions add fields to the end of these
+//!   TLVs, and discarding them would lose a neighbour's VLAN or PoE state whenever that happens.
+//!   The crate does apply d) to the optional basic TLVs, whose lengths 802.1AB itself fixes.
+//! - **Link Aggregation is decoded with the deprecated IEEE 802.3 layout** under either OUI. It is
+//!   now defined in IEEE Std 802.1AX, which was not checked.
 //! - **[`Neighbor::same_port`] compares a 64-bit hash** of the whole chassis and port IDs, along
 //!   with the start of each. Two different ports could in principle compare equal.
 //!
 //! [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
 //! every rule, the test for it, and what was not checked.
-//!
-//! # Example
-//!
-//! ```
-//! use lldp_wire::{Builder, Frame, Neighbor};
-//! let mut buf = [0u8; 128];
-//! let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
-//! let mut b = Builder::new(&mut buf, mac);
-//! b.chassis_mac(mac).port_mac(mac).ttl(120).system_name(b"unit-1").management_ipv4([192, 0, 2, 53], 1);
-//! let len = b.finish().unwrap();
-//! let n = Neighbor::from_frame(&Frame::new(&buf[..len]).unwrap()).unwrap();
-//! assert_eq!(n.system_name.as_bytes(), b"unit-1");
-//! assert_eq!(n.chassis_id.as_bytes(), b"00:00:5e:00:53:01");
-//! ```
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -106,7 +109,8 @@ pub const DEFAULT_TTL_S: u16 = 121;
 pub const FAST_TX_COUNT: u32 = 4;
 /// Seconds between those frames (`msgFastTx`, 9.2.5.5).
 pub const FAST_TX_INTERVAL_S: u32 = 1;
-/// The most frames to send in a burst, one more being earned each second (`txCreditMax`, 9.2.5.17).
+/// The most frames to send in a burst (`txCreditMax`, 9.2.5.17). After that, one more may be sent
+/// each second.
 pub const TX_CREDIT_MAX: u32 = 5;
 /// The largest LLDPDU (the TLVs, without the Ethernet header) an IEEE 802.3 frame can carry.
 pub const MAX_LLDPDU_LEN: usize = 1500;
@@ -127,20 +131,21 @@ pub enum Error {
     /// A second Chassis ID, Port ID or Time To Live TLV (which invalidates a received frame),
     /// or, when building, a TLV the standard allows only once.
     Duplicate(u8),
-    /// A TLV is too short to hold the fields its type requires, or its own length fields
-    /// don't fit inside it. On receipt this invalidates the whole frame (9.2.7.7.2 b).
+    /// A TLV is too short to hold the fields its type requires, its own length fields don't fit
+    /// inside it, or it holds a chassis ID, port ID or management address of a length the standard
+    /// doesn't allow. On receipt this invalidates the whole frame (9.2.7.7.2 b).
     BadTlv(u8),
-    /// A TLV is in error or longer than its format allows: enabled capabilities the system
-    /// doesn't have, text over 255 octets, and the like. On receipt only this TLV is
-    /// discarded (9.2.7.7.2 c, d).
+    /// A TLV contradicts itself or is longer than its format allows. Examples are an enabled
+    /// capability that the system doesn't have, and text over 255 octets. On receipt only this TLV
+    /// is discarded (9.2.7.7.2 c, d).
     InvalidTlv(u8),
     /// A Management Address TLV with octets left over after its fields. On receipt it is
     /// ignored and nothing after it is processed (8.5.9.9 f).
     BadLength(u8),
     /// Building: a shutdown frame (time-to-live 0) may hold only the three mandatory TLVs.
     ShutdownNotEmpty,
-    /// Building: the buffer is too small, a value is longer than a TLV can hold (511 bytes),
-    /// or the TLVs come to more than the 1500 octets a frame can carry.
+    /// Building: the buffer is too small, a value is over the 511 octets a TLV can hold, a type
+    /// number is over 127, or the TLVs come to more than the 1500 octets a frame can carry.
     NoSpace,
 }
 
@@ -153,7 +158,8 @@ pub struct RawTlv<'a> {
     pub value: &'a [u8],
 }
 
-/// A received frame known to carry the LLDP type field. Nothing else is checked until asked.
+/// A received frame known to carry the LLDP type field. Nothing else is
+/// checked until you call [`Frame::validate`] or decode a TLV.
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
     bytes: &'a [u8],
@@ -179,8 +185,8 @@ impl<'a> Frame<'a> {
     pub fn source(&self) -> [u8; 6] {
         self.six(6)
     }
-    /// The six bytes at `at`: a frame is never so short as not to have them, and the answer
-    /// for one that were is all zero.
+    /// The six bytes at `at`. [`Frame::new`] has checked that they are there; if they weren't,
+    /// this would return zeros.
     fn six(&self, at: usize) -> [u8; 6] {
         self.bytes
             .get(at..)
@@ -203,19 +209,26 @@ impl<'a> Frame<'a> {
         }
     }
 
-    /// The standard's validity rules for a received frame (IEEE 802.1AB-2016, 9.2.7.7).
-    /// Returns the time-to-live.
+    /// Check a received frame against the standard's rules (IEEE 802.1AB-2016, 9.2.7.7), and
+    /// return its time-to-live.
     ///
-    /// A time-to-live of zero ends validation there: a shutdown is honoured whatever follows it.
-    /// An optional TLV that runs past the end of the frame just ends the list.
+    /// Checking stops early, and the frame is valid, in three cases:
+    /// - at a time-to-live of zero: a shutdown is accepted whatever follows it;
+    /// - at an optional TLV that runs past the end of the frame ([`Frame::tlvs`] still returns an
+    ///   error for it);
+    /// - at a Management Address TLV with octets left over ([`Error::BadLength`]). Ignore that TLV
+    ///   and everything after it.
+    ///
+    /// A TLV that gives [`Error::InvalidTlv`] doesn't make the frame invalid. Ignore only that TLV.
     ///
     /// # Errors
     ///
     /// - [`Error::MissingMandatory`]: the first three TLVs aren't Chassis ID (1 to 255 octets of
-    ///   ID), Port ID (likewise) and Time To Live.
+    ///   ID), Port ID (likewise) and Time To Live (at least 2 octets).
     /// - [`Error::Truncated`]: one of those three runs past the end of the frame.
     /// - [`Error::Duplicate`]: one of those three appears a second time.
-    /// - [`Error::BadTlv`]: a TLV this crate knows is too short for its fields.
+    /// - [`Error::BadTlv`]: a TLV this crate knows is too short for its fields, or holds a
+    ///   management address of a length the standard doesn't allow.
     pub fn validate(&self) -> Result<u16, Error> {
         self.walk(|_| {})
     }

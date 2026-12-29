@@ -1,9 +1,9 @@
-//! The numbers LLDP's fields are coded in, by name.
+//! Names for the numbers in LLDP's fields.
 //!
-//! Where a field picks one of a set, it is an enum here, with `Other(n)` for a number this
-//! crate has no name for, so that a received frame is always read without loss. `number` and
-//! `from_number` go to and from the wire's value; `from_number` never gives `Other` for a number
-//! that has a name. Where a field is a set of bits, the bits are constants.
+//! A field that holds one value from a list is an enum. A number that has no name in this crate
+//! becomes `Other(n)`, so nothing in a received frame is lost. `from_number` and `number` convert
+//! from and to the number in the frame. `from_number` never returns `Other` for a number that has
+//! a name. A field that holds a set of bits has a constant for each bit.
 
 /// What kind of identifier a Chassis ID is (Table 8-2).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -22,11 +22,11 @@ pub enum ChassisIdSubtype {
     InterfaceName,
     /// Whatever the sender chose (7).
     LocallyAssigned,
-    /// A number without a name here.
+    /// A number that has no name in this crate.
     Other(u8),
 }
 impl ChassisIdSubtype {
-    /// The name for the wire's number.
+    /// The name for a number in a frame.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::ChassisComponent,
@@ -39,7 +39,7 @@ impl ChassisIdSubtype {
             n => Self::Other(n),
         }
     }
-    /// The number on the wire.
+    /// The number to put in a frame.
     pub fn number(self) -> u8 {
         match self {
             Self::ChassisComponent => 1,
@@ -54,7 +54,8 @@ impl ChassisIdSubtype {
     }
 }
 
-/// What kind of identifier a Port ID is (Table 8-3). The numbers are not the Chassis ID's.
+/// What kind of identifier a Port ID is (Table 8-3). The numbers differ from the
+/// Chassis ID's.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum PortIdSubtype {
     /// `ifAlias` (1).
@@ -71,11 +72,11 @@ pub enum PortIdSubtype {
     AgentCircuitId,
     /// Whatever the sender chose (7).
     LocallyAssigned,
-    /// A number without a name here.
+    /// A number that has no name in this crate.
     Other(u8),
 }
 impl PortIdSubtype {
-    /// The name for the wire's number.
+    /// The name for a number in a frame.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::InterfaceAlias,
@@ -88,7 +89,7 @@ impl PortIdSubtype {
             n => Self::Other(n),
         }
     }
-    /// The number on the wire.
+    /// The number to put in a frame.
     pub fn number(self) -> u8 {
         match self {
             Self::InterfaceAlias => 1,
@@ -113,11 +114,11 @@ pub enum AddressFamily {
     Ipv6,
     /// A MAC address (6).
     All802,
-    /// A number without a name here.
+    /// A number that has no name in this crate.
     Other(u8),
 }
 impl AddressFamily {
-    /// The name for the wire's number.
+    /// The name for a number in a frame.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::Ipv4,
@@ -126,7 +127,7 @@ impl AddressFamily {
             n => Self::Other(n),
         }
     }
-    /// The number on the wire.
+    /// The number to put in a frame.
     pub fn number(self) -> u8 {
         match self {
             Self::Ipv4 => 1,
@@ -137,7 +138,7 @@ impl AddressFamily {
     }
 }
 
-/// How a Management Address TLV's interface number is to be read (8.5.9.5).
+/// What kind of number a Management Address TLV's interface number is (8.5.9.5).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum InterfaceNumbering {
     /// The sender doesn't say (1).
@@ -146,11 +147,11 @@ pub enum InterfaceNumbering {
     IfIndex,
     /// A system port number (3).
     SystemPortNumber,
-    /// A number without a name here.
+    /// A number that has no name in this crate.
     Other(u8),
 }
 impl InterfaceNumbering {
-    /// The name for the wire's number.
+    /// The name for a number in a frame.
     pub fn from_number(n: u8) -> Self {
         match n {
             1 => Self::Unknown,
@@ -159,7 +160,7 @@ impl InterfaceNumbering {
             n => Self::Other(n),
         }
     }
-    /// The number on the wire.
+    /// The number to put in a frame.
     pub fn number(self) -> u8 {
         match self {
             Self::Unknown => 1,
@@ -171,8 +172,7 @@ impl InterfaceNumbering {
 }
 
 /// The mode a link is running in: an IANA MAU type (`dot3MauType`), as the IEEE 802.3 MAC/PHY
-/// TLV carries it. Only the twisted-pair modes have names here; `Unknown` (0) is what is sent
-/// with the link down.
+/// TLV carries it. Only the 10BASE-T, 100BASE-TX and 1000BASE-T modes have names here.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum MauType {
     /// No mode, or none known (0).
@@ -189,11 +189,11 @@ pub enum MauType {
     Base1000THalf,
     /// 1000BASE-T, full duplex (30).
     Base1000TFull,
-    /// A number without a name here.
+    /// A number that has no name in this crate.
     Other(u16),
 }
 impl MauType {
-    /// The name for the wire's number.
+    /// The name for a number in a frame.
     pub fn from_number(n: u16) -> Self {
         match n {
             0 => Self::Unknown,
@@ -206,7 +206,7 @@ impl MauType {
             n => Self::Other(n),
         }
     }
-    /// The number on the wire.
+    /// The number to put in a frame.
     pub fn number(self) -> u16 {
         match self {
             Self::Unknown => 0,
@@ -269,7 +269,7 @@ pub mod dot1 {
     pub const VID_USAGE_DIGEST: u8 = 5;
     /// Management VID.
     pub const MANAGEMENT_VID: u8 = 6;
-    /// Link Aggregation, moved here from IEEE 802.3.
+    /// Link Aggregation. Replaces the deprecated IEEE 802.3 one.
     pub const LINK_AGGREGATION: u8 = 7;
 }
 
@@ -279,7 +279,7 @@ pub mod dot3 {
     pub const MAC_PHY: u8 = 1;
     /// Power Via MDI (PoE).
     pub const POWER_VIA_MDI: u8 = 2;
-    /// Link Aggregation, deprecated in favour of the IEEE 802.1 one.
+    /// Link Aggregation. Deprecated: use the IEEE 802.1 one.
     pub const LINK_AGGREGATION: u8 = 3;
     /// Maximum Frame Size.
     pub const MAX_FRAME_SIZE: u8 = 4;
@@ -301,7 +301,7 @@ pub mod capability {
     pub const TELEPHONE: u16 = 0x0020;
     /// DOCSIS cable device.
     pub const DOCSIS: u16 = 0x0040;
-    /// An end station and nothing else: not to be combined with another bit.
+    /// An end station and nothing else. Don't combine it with another bit.
     pub const STATION_ONLY: u16 = 0x0080;
     /// C-VLAN component of a bridge.
     pub const C_VLAN: u16 = 0x0100;

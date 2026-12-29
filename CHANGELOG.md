@@ -5,8 +5,11 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 ## Unreleased
 
 - Examples for both crates, and one of `lldp-agent` beside smoltcp.
-- Documentation: the errors of each function that can fail, the wire format, when a frame is due,
-  and where the crates depart from the standard.
+- Documentation: where you would use the crates, the errors of each function that can fail, the
+  wire format, when a frame is due, when to call `link_up`, how to stop, and where the crates
+  differ from the standard.
+- Tests: captures from Wireshark and Zeek, and more of tcpdump's. CI compares the parser with
+  tcpdump and exchanges frames with lldpd.
 
 The code is unchanged.
 
