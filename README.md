@@ -1,10 +1,11 @@
-# LLDP for embedded Rust
+# LLDP for Rust, with or without an operating system
 
 [![CI](https://github.com/jkmassel/lldp/actions/workflows/ci.yml/badge.svg)](https://github.com/jkmassel/lldp/actions/workflows/ci.yml)
 
 Two crates for the Link Layer Discovery Protocol (IEEE 802.1AB), which network devices use to tell
-the device at the other end of the cable who they are. They are for firmware and anything else
-without an operating system: `no_std`, no allocation, no `unsafe`.
+the device at the other end of the cable who they are. They were written for firmware (`no_std`, no
+allocation, no `unsafe`) and work as well in an ordinary program. They are tied to no network stack:
+frames go in and out as bytes.
 
 - [`lldp-wire`](lldp-wire): reads and builds LLDP frames. No dependencies.
 - [`lldp-agent`](lldp-agent): the rest of the protocol for one port: the table of neighbours, and
