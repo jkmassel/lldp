@@ -6,7 +6,11 @@ use lldp_wire::{ChassisIdSubtype, Frame, Neighbor, OrgTlv, PortIdSubtype, Tlv};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-pub fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect() }
+pub fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
 
 // A Netgear M4250-40G8XF-PoE+, port 0/34 (access, VLAN 5) and port 0/40 (trunk, native VLAN 1);
 // and an eero 6 router, which sends no VLAN information. Frames captured 2026-09-30, with what
@@ -20,14 +24,36 @@ pub const EERO: &str = "0180c200000e3c5cf1c0de0088cc0207043c5cf1c0de000402073206
 /// Ethernet link type), or the whole file as one frame for anything else (raw fuzz seeds).
 pub fn frames(path: &Path) -> Vec<Vec<u8>> {
     let d = std::fs::read(path).unwrap();
-    let magic = if d.len() >= 24 { u32::from_le_bytes([d[0], d[1], d[2], d[3]]) } else { 0 };
-    let le = match magic { 0xA1B2_C3D4 | 0xA1B2_3C4D => true, 0xD4C3_B2A1 | 0x4D3C_B2A1 => false, _ => return vec![d] };
-    let u32at = |o: usize| { let b = [d[o], d[o + 1], d[o + 2], d[o + 3]]; if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) } };
-    assert_eq!(u32at(20) & 0x0FFF_FFFF, 1, "{}: not an Ethernet capture", path.display());
+    let magic = if d.len() >= 24 {
+        u32::from_le_bytes([d[0], d[1], d[2], d[3]])
+    } else {
+        0
+    };
+    let le = match magic {
+        0xA1B2_C3D4 | 0xA1B2_3C4D => true,
+        0xD4C3_B2A1 | 0x4D3C_B2A1 => false,
+        _ => return vec![d],
+    };
+    let u32at = |o: usize| {
+        let b = [d[o], d[o + 1], d[o + 2], d[o + 3]];
+        if le {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        }
+    };
+    assert_eq!(
+        u32at(20) & 0x0FFF_FFFF,
+        1,
+        "{}: not an Ethernet capture",
+        path.display()
+    );
     let (mut out, mut o) = (Vec::new(), 24);
     while o + 16 <= d.len() {
         let n = u32at(o + 8) as usize;
-        if o + 16 + n > d.len() { break; }
+        if o + 16 + n > d.len() {
+            break;
+        }
         out.push(d[o + 16..o + 16 + n].to_vec());
         o += 16 + n;
     }
@@ -39,19 +65,28 @@ pub fn corpus() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
     let mut out = Vec::new();
     for dir in std::fs::read_dir(&root).unwrap().flatten() {
-        if !dir.path().is_dir() { continue; }
-        for f in std::fs::read_dir(dir.path()).unwrap().flatten() { out.push(f.path().strip_prefix(&root).unwrap().to_path_buf()); }
+        if !dir.path().is_dir() {
+            continue;
+        }
+        for f in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            out.push(f.path().strip_prefix(&root).unwrap().to_path_buf());
+        }
     }
     out.sort();
     out
 }
-pub fn testdata(rel: &Path) -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(rel) }
+pub fn testdata(rel: &Path) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata")
+        .join(rel)
+}
 
 /// Whether other projects' test files are here (tcpdump's and lldpd's: tools/fetch_corpus.sh
 /// gets them). When they are not, that is said once on the terminal, past the harness's swallowing
 /// of what a passing test prints.
 pub fn fetched() -> bool {
-    let here = corpus().iter().any(|f| f.starts_with("tcpdump")) && corpus().iter().any(|f| f.starts_with("lldpd"));
+    let here = corpus().iter().any(|f| f.starts_with("tcpdump"))
+        && corpus().iter().any(|f| f.starts_with("lldpd"));
     if !here {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| { use std::io::Write; let _ = writeln!(std::io::stderr(), "lldp-wire: NOT RUN: the tests against tcpdump's and lldpd's captures (tools/fetch_corpus.sh gets them)"); });
@@ -59,51 +94,136 @@ pub fn fetched() -> bool {
     here
 }
 /// Where the digest of the fetched files is written.
-pub fn reviewed() -> PathBuf { testdata(Path::new("expected.txt")) }
+pub fn reviewed() -> PathBuf {
+    testdata(Path::new("expected.txt"))
+}
 
-fn txt(b: &[u8]) -> String { b.escape_ascii().to_string() }
-fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
-fn mac(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":") }
+fn txt(b: &[u8]) -> String {
+    b.escape_ascii().to_string()
+}
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+fn mac(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
 
 /// One line per TLV, then the outcome of validation and the neighbour digest.
 pub fn digest(frame: &[u8]) -> String {
     let mut s = String::new();
-    let f = match Frame::new(frame) { Ok(f) => f, Err(e) => { writeln!(s, "  not LLDP: {e:?}").unwrap(); return s; } };
+    let f = match Frame::new(frame) {
+        Ok(f) => f,
+        Err(e) => {
+            writeln!(s, "  not LLDP: {e:?}").unwrap();
+            return s;
+        }
+    };
     for t in f.tlvs() {
-        let raw = match t { Ok(r) => r, Err(e) => { writeln!(s, "  tlv error {e:?}").unwrap(); break; } };
+        let raw = match t {
+            Ok(r) => r,
+            Err(e) => {
+                writeln!(s, "  tlv error {e:?}").unwrap();
+                break;
+            }
+        };
         write!(s, "  tlv {} {} ", raw.kind, raw.value.len()).unwrap();
         match raw.decode() {
             Err(e) => writeln!(s, "undecodable {e:?} {}", hex(raw.value)),
             Ok(Tlv::End) => writeln!(s, "end"),
-            Ok(Tlv::ChassisId(id)) => writeln!(s, "chassis-id {} {}", id.subtype.number(), if id.subtype == ChassisIdSubtype::MacAddress { mac(id.value) } else { txt(id.value) }),
-            Ok(Tlv::PortId(id)) => writeln!(s, "port-id {} {}", id.subtype.number(), if id.subtype == PortIdSubtype::MacAddress { mac(id.value) } else { txt(id.value) }),
+            Ok(Tlv::ChassisId(id)) => writeln!(
+                s,
+                "chassis-id {} {}",
+                id.subtype.number(),
+                if id.subtype == ChassisIdSubtype::MacAddress {
+                    mac(id.value)
+                } else {
+                    txt(id.value)
+                }
+            ),
+            Ok(Tlv::PortId(id)) => writeln!(
+                s,
+                "port-id {} {}",
+                id.subtype.number(),
+                if id.subtype == PortIdSubtype::MacAddress {
+                    mac(id.value)
+                } else {
+                    txt(id.value)
+                }
+            ),
             Ok(Tlv::Ttl(v)) => writeln!(s, "ttl {v}"),
             Ok(Tlv::PortDescription(v)) => writeln!(s, "port-description {}", txt(v)),
             Ok(Tlv::SystemName(v)) => writeln!(s, "system-name {}", txt(v)),
             Ok(Tlv::SystemDescription(v)) => writeln!(s, "system-description {}", txt(v)),
-            Ok(Tlv::Capabilities { supported, enabled }) => writeln!(s, "capabilities 0x{supported:04x} 0x{enabled:04x}"),
+            Ok(Tlv::Capabilities { supported, enabled }) => {
+                writeln!(s, "capabilities 0x{supported:04x} 0x{enabled:04x}")
+            }
             Ok(Tlv::ManagementAddress(m)) => match m.ipv4() {
-                Some(ip) => writeln!(s, "management ipv4 {}.{}.{}.{} if {} {} oid {}", ip[0], ip[1], ip[2], ip[3], m.interface_numbering.number(), m.interface_number, hex(m.oid)),
-                None => writeln!(s, "management family {} {} if {} {} oid {}", m.family.number(), hex(m.address), m.interface_numbering.number(), m.interface_number, hex(m.oid)),
+                Some(ip) => writeln!(
+                    s,
+                    "management ipv4 {}.{}.{}.{} if {} {} oid {}",
+                    ip[0],
+                    ip[1],
+                    ip[2],
+                    ip[3],
+                    m.interface_numbering.number(),
+                    m.interface_number,
+                    hex(m.oid)
+                ),
+                None => writeln!(
+                    s,
+                    "management family {} {} if {} {} oid {}",
+                    m.family.number(),
+                    hex(m.address),
+                    m.interface_numbering.number(),
+                    m.interface_number,
+                    hex(m.oid)
+                ),
             },
             Ok(Tlv::Org(o)) => {
                 write!(s, "org {} {} ", hex(&o.oui), o.subtype).unwrap();
                 match o.decode() {
                     OrgTlv::PortVlanId(v) => writeln!(s, "port-vlan-id {v}"),
-                    OrgTlv::PortAndProtocolVlanId { flags, vlan } => writeln!(s, "port-protocol-vlan 0x{flags:02x} {vlan}"),
-                    OrgTlv::VlanName { vlan, name } => writeln!(s, "vlan-name {vlan} {}", txt(name)),
+                    OrgTlv::PortAndProtocolVlanId { flags, vlan } => {
+                        writeln!(s, "port-protocol-vlan 0x{flags:02x} {vlan}")
+                    }
+                    OrgTlv::VlanName { vlan, name } => {
+                        writeln!(s, "vlan-name {vlan} {}", txt(name))
+                    }
                     OrgTlv::ProtocolIdentity(id) => writeln!(s, "protocol-identity {}", hex(id)),
                     OrgTlv::VidUsageDigest(crc) => writeln!(s, "vid-usage-digest 0x{crc:08x}"),
                     OrgTlv::ManagementVid(v) => writeln!(s, "management-vid {v}"),
-                    OrgTlv::MacPhy { autoneg, pmd_caps, mau_type } => writeln!(s, "mac-phy 0x{autoneg:02x} 0x{pmd_caps:04x} 0x{:04x}", mau_type.number()),
-                    OrgTlv::PowerViaMdi { support, power_pair, class, more } => writeln!(s, "power-via-mdi 0x{support:02x} {power_pair} {class} {}", hex(more)),
-                    OrgTlv::LinkAggregation { status, port_id } => writeln!(s, "link-aggregation 0x{status:02x} {port_id}"),
+                    OrgTlv::MacPhy {
+                        autoneg,
+                        pmd_caps,
+                        mau_type,
+                    } => writeln!(
+                        s,
+                        "mac-phy 0x{autoneg:02x} 0x{pmd_caps:04x} 0x{:04x}",
+                        mau_type.number()
+                    ),
+                    OrgTlv::PowerViaMdi {
+                        support,
+                        power_pair,
+                        class,
+                        more,
+                    } => writeln!(
+                        s,
+                        "power-via-mdi 0x{support:02x} {power_pair} {class} {}",
+                        hex(more)
+                    ),
+                    OrgTlv::LinkAggregation { status, port_id } => {
+                        writeln!(s, "link-aggregation 0x{status:02x} {port_id}")
+                    }
                     OrgTlv::MaxFrameSize(v) => writeln!(s, "max-frame-size {v}"),
                     OrgTlv::Other => writeln!(s, "other {}", hex(o.data)),
                 }
             }
             Ok(Tlv::Unknown(r)) => writeln!(s, "unknown {}", hex(r.value)),
-        }.unwrap();
+        }
+        .unwrap();
     }
     match Neighbor::from_frame(&f) {
         Err(e) => writeln!(s, "  result: rejected {e:?}"),
@@ -120,9 +240,13 @@ pub fn digest(frame: &[u8]) -> String {
 pub fn digest_corpus() -> String {
     let mut s = String::new();
     for rel in corpus() {
-        if rel.extension().is_some_and(|e| e == "txt") { continue; }
+        if rel.extension().is_some_and(|e| e == "txt") {
+            continue;
+        }
         for (i, frame) in frames(&testdata(&rel)).iter().enumerate() {
-            if frame.len() >= 14 && frame[12..14] != lldp_wire::ETHERTYPE { continue; } // CDP and the like
+            if frame.len() >= 14 && frame[12..14] != lldp_wire::ETHERTYPE {
+                continue;
+            } // CDP and the like
             writeln!(s, "== {} #{} ({} bytes)", rel.display(), i + 1, frame.len()).unwrap();
             s.push_str(&digest(frame));
         }

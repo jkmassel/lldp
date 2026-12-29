@@ -44,9 +44,9 @@ mod neighbor;
 mod tlv;
 
 pub use build::Builder;
-pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
-pub use neighbor::{Neighbor, Text, DESCRIPTION_LEN, ID_LEN, NAME_LEN, VLAN_NAME_LEN};
+pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
+pub use neighbor::{DESCRIPTION_LEN, ID_LEN, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.
@@ -102,29 +102,53 @@ pub enum Error {
 
 /// One TLV as found in a frame: its type number and its value bytes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct RawTlv<'a> { pub kind: u8, pub value: &'a [u8] }
+pub struct RawTlv<'a> {
+    pub kind: u8,
+    pub value: &'a [u8],
+}
 
 /// A received frame known to carry the LLDP type field. Nothing else is checked until asked.
 #[derive(Debug, Clone, Copy)]
-pub struct Frame<'a> { bytes: &'a [u8] }
+pub struct Frame<'a> {
+    bytes: &'a [u8],
+}
 
 impl<'a> Frame<'a> {
     /// `bytes` is the whole Ethernet frame without its checksum. Trailing padding is fine.
     pub fn new(bytes: &'a [u8]) -> Result<Self, Error> {
-        if bytes.len() < HEADER_LEN || bytes.get(12..14) != Some(&ETHERTYPE[..]) { return Err(Error::NotLldp); }
+        if bytes.len() < HEADER_LEN || bytes.get(12..14) != Some(&ETHERTYPE[..]) {
+            return Err(Error::NotLldp);
+        }
         Ok(Frame { bytes })
     }
-    pub fn destination(&self) -> [u8; 6] { self.six(0) }
-    pub fn source(&self) -> [u8; 6] { self.six(6) }
+    pub fn destination(&self) -> [u8; 6] {
+        self.six(0)
+    }
+    pub fn source(&self) -> [u8; 6] {
+        self.six(6)
+    }
     /// The six bytes at `at`: a frame is never so short as not to have them, and the answer
     /// for one that were is all zero.
-    fn six(&self, at: usize) -> [u8; 6] { self.bytes.get(at..).and_then(|rest| rest.first_chunk()).copied().unwrap_or_default() }
-    pub fn bytes(&self) -> &'a [u8] { self.bytes }
+    fn six(&self, at: usize) -> [u8; 6] {
+        self.bytes
+            .get(at..)
+            .and_then(|rest| rest.first_chunk())
+            .copied()
+            .unwrap_or_default()
+    }
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
 
     /// The TLVs in order, up to and including the End TLV. Yields `Err(Truncated)` once, and
     /// then stops, if a TLV runs past the end of the frame. A frame that simply ends where a
     /// TLV would start (no End TLV) just ends the iteration.
-    pub fn tlvs(&self) -> TlvIter<'a> { TlvIter { rest: self.bytes.get(HEADER_LEN..).unwrap_or_default(), done: false } }
+    pub fn tlvs(&self) -> TlvIter<'a> {
+        TlvIter {
+            rest: self.bytes.get(HEADER_LEN..).unwrap_or_default(),
+            done: false,
+        }
+    }
 
     /// The standard's validity rules for a received frame (IEEE 802.1AB-2016, 9.2.7.7).
     /// Returns the time-to-live.
@@ -134,7 +158,9 @@ impl<'a> Frame<'a> {
     /// second time; or if a TLV this crate knows is too short for its fields. A time-to-live
     /// of zero ends validation there: a shutdown is honoured whatever follows it. An optional
     /// TLV that runs past the end of the frame just ends the list.
-    pub fn validate(&self) -> Result<u16, Error> { self.walk(|_| {}) }
+    pub fn validate(&self) -> Result<u16, Error> {
+        self.walk(|_| {})
+    }
 
     /// Apply the validation rules and hand each optional TLV that survives them to `f`:
     /// TLVs in error or over-long are skipped, and a Management Address TLV with a bad length
@@ -146,49 +172,86 @@ impl<'a> Frame<'a> {
         for (i, t) in self.tlvs().enumerate() {
             let t = match t {
                 Ok(t) => t,
-                Err(e) => if i < 3 { return Err(e); } else { break; }, // 9.2.7.7.2 e)
+                Err(e) => {
+                    if i < 3 {
+                        return Err(e);
+                    } else {
+                        break;
+                    }
+                } // 9.2.7.7.2 e)
             };
             seen = i + 1;
             match i {
-                0 => if t.kind != kind::CHASSIS_ID || !(2..=256).contains(&t.value.len()) { return Err(Error::MissingMandatory); },
-                1 => if t.kind != kind::PORT_ID || !(2..=256).contains(&t.value.len()) { return Err(Error::MissingMandatory); },
+                0 => {
+                    if t.kind != kind::CHASSIS_ID || !(2..=256).contains(&t.value.len()) {
+                        return Err(Error::MissingMandatory);
+                    }
+                }
+                1 => {
+                    if t.kind != kind::PORT_ID || !(2..=256).contains(&t.value.len()) {
+                        return Err(Error::MissingMandatory);
+                    }
+                }
                 2 => {
-                    if t.kind != kind::TTL || t.value.len() < 2 { return Err(Error::MissingMandatory); }
+                    if t.kind != kind::TTL || t.value.len() < 2 {
+                        return Err(Error::MissingMandatory);
+                    }
                     ttl = u16::from_be_bytes([t.value[0], t.value[1]]);
-                    if ttl == 0 { return Ok(0); }                       // 9.2.7.7.1 c) 3) i)
+                    if ttl == 0 {
+                        return Ok(0);
+                    } // 9.2.7.7.1 c) 3) i)
                 }
                 _ => {
-                    if matches!(t.kind, kind::CHASSIS_ID | kind::PORT_ID | kind::TTL) { return Err(Error::Duplicate(t.kind)); }
+                    if matches!(t.kind, kind::CHASSIS_ID | kind::PORT_ID | kind::TTL) {
+                        return Err(Error::Duplicate(t.kind));
+                    }
                     match t.decode() {
-                        Err(Error::BadTlv(k)) => return Err(Error::BadTlv(k)),  // 9.2.7.7.2 b)
-                        Err(Error::BadLength(_)) => break,                      // 8.5.9.9 f)
-                        Err(_) => {}                                            // 9.2.7.7.2 c), d)
-                        Ok(Tlv::Org(o)) if o.is_too_short() => return Err(Error::BadTlv(kind::ORG)),
+                        Err(Error::BadTlv(k)) => return Err(Error::BadTlv(k)), // 9.2.7.7.2 b)
+                        Err(Error::BadLength(_)) => break,                     // 8.5.9.9 f)
+                        Err(_) => {}                                           // 9.2.7.7.2 c), d)
+                        Ok(Tlv::Org(o)) if o.is_too_short() => {
+                            return Err(Error::BadTlv(kind::ORG));
+                        }
                         Ok(tlv) => f(tlv),
                     }
                 }
             }
         }
-        if seen < 3 { return Err(Error::MissingMandatory); }
+        if seen < 3 {
+            return Err(Error::MissingMandatory);
+        }
         Ok(ttl)
     }
 }
 
 /// Iterator over a frame's TLVs; see [`Frame::tlvs`].
 #[derive(Debug, Clone)]
-pub struct TlvIter<'a> { rest: &'a [u8], done: bool }
+pub struct TlvIter<'a> {
+    rest: &'a [u8],
+    done: bool,
+}
 
 impl<'a> Iterator for TlvIter<'a> {
     type Item = Result<RawTlv<'a>, Error>;
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done || self.rest.is_empty() { return None; }
-        if self.rest.len() < 2 { self.done = true; return Some(Err(Error::Truncated)); }
+        if self.done || self.rest.is_empty() {
+            return None;
+        }
+        if self.rest.len() < 2 {
+            self.done = true;
+            return Some(Err(Error::Truncated));
+        }
         let head = u16::from_be_bytes([self.rest[0], self.rest[1]]);
         let (kind, len) = ((head >> 9) as u8, (head & 0x1FF) as usize);
-        if self.rest.len() < 2 + len { self.done = true; return Some(Err(Error::Truncated)); }
+        if self.rest.len() < 2 + len {
+            self.done = true;
+            return Some(Err(Error::Truncated));
+        }
         let value = &self.rest[2..2 + len];
         self.rest = &self.rest[2 + len..];
-        if kind == kind::END { self.done = true; }
+        if kind == kind::END {
+            self.done = true;
+        }
         Some(Ok(RawTlv { kind, value }))
     }
 }

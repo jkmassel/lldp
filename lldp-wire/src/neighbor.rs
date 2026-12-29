@@ -1,21 +1,49 @@
 //! A fixed-size digest of one received frame.
-use crate::{kind, mdi_power, AddressFamily, ChassisIdSubtype, Error, Frame, OrgTlv, PortIdSubtype, RawTlv, Tlv};
+use crate::{
+    AddressFamily, ChassisIdSubtype, Error, Frame, OrgTlv, PortIdSubtype, RawTlv, Tlv, kind,
+    mdi_power,
+};
 
 /// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Text<const N: usize> { len: u8, bytes: [u8; N] }
-impl<const N: usize> Default for Text<N> { fn default() -> Self { Text { len: 0, bytes: [0; N] } } }
+pub struct Text<const N: usize> {
+    len: u8,
+    bytes: [u8; N],
+}
+impl<const N: usize> Default for Text<N> {
+    fn default() -> Self {
+        Text {
+            len: 0,
+            bytes: [0; N],
+        }
+    }
+}
 impl<const N: usize> Text<N> {
-    pub fn from(s: &[u8]) -> Self { let mut t = Self::default(); t.push(s); t }
+    pub fn from(s: &[u8]) -> Self {
+        let mut t = Self::default();
+        t.push(s);
+        t
+    }
     /// For text TLVs: some senders (Extreme, for one) include the terminating NUL in the value.
     fn from_text(mut s: &[u8]) -> Self {
-        while let [rest @ .., 0] = s { s = rest; }
+        while let [rest @ .., 0] = s {
+            s = rest;
+        }
         Self::from(s)
     }
-    pub fn as_bytes(&self) -> &[u8] { self.bytes.get(..self.len as usize).unwrap_or_default() }
-    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.len as usize).unwrap_or_default()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
     fn push(&mut self, s: &[u8]) {
-        for &c in s { if (self.len as usize) < N && self.len < 255 { self.bytes[self.len as usize] = c; self.len += 1; } }
+        for &c in s {
+            if (self.len as usize) < N && self.len < 255 {
+                self.bytes[self.len as usize] = c;
+                self.len += 1;
+            }
+        }
     }
 }
 
@@ -67,19 +95,35 @@ impl Neighbor {
             Tlv::PortDescription(s) => n.port_description = Text::from_text(s),
             Tlv::SystemName(s) => n.system_name = Text::from_text(s),
             Tlv::SystemDescription(s) => n.system_description = Text::from_text(s),
-            Tlv::ManagementAddress(m) => if n.management_ip == [0; 4] && let Some(ip) = m.ipv4() { n.management_ip = ip; },
+            Tlv::ManagementAddress(m) => {
+                if n.management_ip == [0; 4]
+                    && let Some(ip) = m.ipv4()
+                {
+                    n.management_ip = ip;
+                }
+            }
             Tlv::Org(org) => match org.decode() {
                 OrgTlv::PortVlanId(v) => n.port_vlan = v,
                 OrgTlv::MaxFrameSize(s) => n.max_frame_size = s,
-                OrgTlv::PowerViaMdi { support, .. } => n.power_sourcing = support & mdi_power::PSE != 0,
+                OrgTlv::PowerViaMdi { support, .. } => {
+                    n.power_sourcing = support & mdi_power::PSE != 0
+                }
                 _ => {}
             },
             _ => {}
         })?;
         if let (Some(Ok(c)), Some(Ok(p))) = (chassis, port) {
             if let (Ok(Tlv::ChassisId(c_id)), Ok(Tlv::PortId(p_id))) = (c.decode(), p.decode()) {
-                n.chassis_id = id_text(c_id.value, c_id.subtype == ChassisIdSubtype::MacAddress, c_id.subtype == ChassisIdSubtype::NetworkAddress);
-                n.port_id = id_text(p_id.value, p_id.subtype == PortIdSubtype::MacAddress, p_id.subtype == PortIdSubtype::NetworkAddress);
+                n.chassis_id = id_text(
+                    c_id.value,
+                    c_id.subtype == ChassisIdSubtype::MacAddress,
+                    c_id.subtype == ChassisIdSubtype::NetworkAddress,
+                );
+                n.port_id = id_text(
+                    p_id.value,
+                    p_id.subtype == PortIdSubtype::MacAddress,
+                    p_id.subtype == PortIdSubtype::NetworkAddress,
+                );
             }
             n.msap = msap_hash(&c, &p);
         }
@@ -87,26 +131,38 @@ impl Neighbor {
         // (optional TLVs may be in any order).
         if n.port_vlan != 0 {
             let (vid, mut name) = (n.port_vlan, Text::default());
-            let _ = frame.walk(|tlv| if let Tlv::Org(org) = tlv
-                && let OrgTlv::VlanName { vlan, name: text } = org.decode() && vlan == vid && name.is_empty() { name = Text::from_text(text); });
+            let _ = frame.walk(|tlv| {
+                if let Tlv::Org(org) = tlv
+                    && let OrgTlv::VlanName { vlan, name: text } = org.decode()
+                    && vlan == vid
+                    && name.is_empty()
+                {
+                    name = Text::from_text(text);
+                }
+            });
             n.port_vlan_name = name;
         }
         Ok(n)
     }
     /// Digest a raw Ethernet frame.
-    pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> { Self::from_frame(&Frame::new(bytes)?) }
+    pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> {
+        Self::from_frame(&Frame::new(bytes)?)
+    }
 
     /// Same device and port? (To keep to one neighbour when several are heard.) Decided on
     /// the complete chassis and port identifiers, not on the text digests.
     pub fn same_port(&self, other: &Neighbor) -> bool {
-        self.msap == other.msap && self.chassis_id == other.chassis_id && self.port_id == other.port_id
+        self.msap == other.msap
+            && self.chassis_id == other.chassis_id
+            && self.port_id == other.port_id
     }
     /// Same device and port, and no sign that the port's VLAN changed: the two announce the
     /// same port VLAN, or at least one of them announces none. (A frame can lack the VLAN
     /// TLV for reasons other than a move: the sender may not send one, or the frame may have
     /// been cut short, which the standard still accepts.)
     pub fn same_attachment(&self, other: &Neighbor) -> bool {
-        self.same_port(other) && (self.port_vlan == other.port_vlan || self.port_vlan == 0 || other.port_vlan == 0)
+        self.same_port(other)
+            && (self.port_vlan == other.port_vlan || self.port_vlan == 0 || other.port_vlan == 0)
     }
 }
 
@@ -115,10 +171,18 @@ impl Neighbor {
 fn msap_hash(chassis: &RawTlv, port: &RawTlv) -> u64 {
     debug_assert!(chassis.kind == kind::CHASSIS_ID && port.kind == kind::PORT_ID);
     let mut h = 0xCBF2_9CE4_8422_2325u64;
-    let mut eat = |b: u8| { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01B3); };
-    eat(chassis.value.len() as u8); eat((chassis.value.len() >> 8) as u8);
-    for &b in chassis.value { eat(b); }
-    for &b in port.value { eat(b); }
+    let mut eat = |b: u8| {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    };
+    eat(chassis.value.len() as u8);
+    eat((chassis.value.len() >> 8) as u8);
+    for &b in chassis.value {
+        eat(b);
+    }
+    for &b in port.value {
+        eat(b);
+    }
     h
 }
 
@@ -129,14 +193,25 @@ fn id_text(value: &[u8], mac: bool, network: bool) -> Text<ID_LEN> {
     let mut t = Text::default();
     if mac && value.len() == 6 {
         for (i, &b) in value.iter().enumerate() {
-            if i > 0 { t.push(b":"); }
+            if i > 0 {
+                t.push(b":");
+            }
             t.push(&[HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
         }
-    } else if network && value.len() == 5 && AddressFamily::from_number(value[0]) == AddressFamily::Ipv4 {
+    } else if network
+        && value.len() == 5
+        && AddressFamily::from_number(value[0]) == AddressFamily::Ipv4
+    {
         for (i, &b) in value[1..].iter().enumerate() {
-            if i > 0 { t.push(b"."); }
-            if b >= 100 { t.push(&[b'0' + b / 100]); }
-            if b >= 10 { t.push(&[b'0' + b / 10 % 10]); }
+            if i > 0 {
+                t.push(b".");
+            }
+            if b >= 100 {
+                t.push(&[b'0' + b / 100]);
+            }
+            if b >= 10 {
+                t.push(&[b'0' + b / 10 % 10]);
+            }
             t.push(&[b'0' + b % 10]);
         }
     } else {

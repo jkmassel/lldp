@@ -1,13 +1,22 @@
 //! Typed views of the TLVs this crate understands.
-use crate::{dot1, dot3, kind, oui, protocol_vlan, AddressFamily, ChassisIdSubtype, Error, InterfaceNumbering, MauType, PortIdSubtype, RawTlv};
+use crate::{
+    AddressFamily, ChassisIdSubtype, Error, InterfaceNumbering, MauType, PortIdSubtype, RawTlv,
+    dot1, dot3, kind, oui, protocol_vlan,
+};
 
 /// A Chassis ID: a subtype saying what kind of identifier it is, and the identifier.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct ChassisId<'a> { pub subtype: ChassisIdSubtype, pub value: &'a [u8] }
+pub struct ChassisId<'a> {
+    pub subtype: ChassisIdSubtype,
+    pub value: &'a [u8],
+}
 
 /// A Port ID, likewise. Its subtypes are numbered differently from the Chassis ID's.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct PortId<'a> { pub subtype: PortIdSubtype, pub value: &'a [u8] }
+pub struct PortId<'a> {
+    pub subtype: PortIdSubtype,
+    pub value: &'a [u8],
+}
 
 /// A Management Address TLV.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -20,13 +29,26 @@ pub struct ManagementAddress<'a> {
 }
 impl ManagementAddress<'_> {
     pub fn ipv4(&self) -> Option<[u8; 4]> {
-        if self.family == AddressFamily::Ipv4 && self.address.len() == 4 { Some([self.address[0], self.address[1], self.address[2], self.address[3]]) } else { None }
+        if self.family == AddressFamily::Ipv4 && self.address.len() == 4 {
+            Some([
+                self.address[0],
+                self.address[1],
+                self.address[2],
+                self.address[3],
+            ])
+        } else {
+            None
+        }
     }
 }
 
 /// An organisationally specific TLV, undecoded.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct Org<'a> { pub oui: [u8; 3], pub subtype: u8, pub data: &'a [u8] }
+pub struct Org<'a> {
+    pub oui: [u8; 3],
+    pub subtype: u8,
+    pub data: &'a [u8],
+}
 
 /// The organisationally specific TLVs this crate decodes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -47,10 +69,19 @@ pub enum OrgTlv<'a> {
     ManagementVid(u16),
     /// IEEE 802.3 subtype 1. `autoneg` are bits from [`crate::autoneg`]; `pmd_caps` is what is
     /// advertised, bits from [`crate::pmd`]; `mau_type` is the mode in use.
-    MacPhy { autoneg: u8, pmd_caps: u16, mau_type: MauType },
+    MacPhy {
+        autoneg: u8,
+        pmd_caps: u16,
+        mau_type: MauType,
+    },
     /// IEEE 802.3 subtype 2 (PoE), first three bytes. `support` are bits from
     /// [`crate::mdi_power`]. Later 802.3at/bt fields are in `more`.
-    PowerViaMdi { support: u8, power_pair: u8, class: u8, more: &'a [u8] },
+    PowerViaMdi {
+        support: u8,
+        power_pair: u8,
+        class: u8,
+        more: &'a [u8],
+    },
     /// IEEE 802.3 subtype 3, or IEEE 802.1 subtype 7 where it moved to. `status` bit 0 =
     /// capable, bit 1 = in an aggregation.
     LinkAggregation { status: u8, port_id: u32 },
@@ -73,7 +104,10 @@ pub enum Tlv<'a> {
     SystemName(&'a [u8]),
     SystemDescription(&'a [u8]),
     /// Bit masks from [`crate::capability`].
-    Capabilities { supported: u16, enabled: u16 },
+    Capabilities {
+        supported: u16,
+        enabled: u16,
+    },
     ManagementAddress(ManagementAddress<'a>),
     Org(Org<'a>),
     /// A type number the standard reserves (9 to 126).
@@ -82,8 +116,16 @@ pub enum Tlv<'a> {
 
 // The number at a place in a value: 0, where the value has not the bytes for it. (Every use
 // below has seen that it has; the answer for one that has not is for the tests.)
-fn be16(b: &[u8], at: usize) -> u16 { b.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |two| u16::from_be_bytes(*two)) }
-fn be32(b: &[u8], at: usize) -> u32 { b.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |four| u32::from_be_bytes(*four)) }
+fn be16(b: &[u8], at: usize) -> u16 {
+    b.get(at..)
+        .and_then(|rest| rest.first_chunk())
+        .map_or(0, |two| u16::from_be_bytes(*two))
+}
+fn be32(b: &[u8], at: usize) -> u32 {
+    b.get(at..)
+        .and_then(|rest| rest.first_chunk())
+        .map_or(0, |four| u32::from_be_bytes(*four))
+}
 
 impl<'a> RawTlv<'a> {
     /// The typed view, or why there isn't one: `BadTlv` (too short for its fields),
@@ -95,35 +137,103 @@ impl<'a> RawTlv<'a> {
         let invalid = Err(Error::InvalidTlv(self.kind));
         Ok(match self.kind {
             kind::END => Tlv::End,
-            kind::CHASSIS_ID => { if !(2..=256).contains(&v.len()) { return bad; } Tlv::ChassisId(ChassisId { subtype: ChassisIdSubtype::from_number(v[0]), value: &v[1..] }) }
-            kind::PORT_ID => { if !(2..=256).contains(&v.len()) { return bad; } Tlv::PortId(PortId { subtype: PortIdSubtype::from_number(v[0]), value: &v[1..] }) }
-            kind::TTL => { if v.len() < 2 { return bad; } Tlv::Ttl(be16(v, 0)) }
-            kind::PORT_DESCRIPTION => { if v.len() > 255 { return invalid; } Tlv::PortDescription(v) }
-            kind::SYSTEM_NAME => { if v.len() > 255 { return invalid; } Tlv::SystemName(v) }
-            kind::SYSTEM_DESCRIPTION => { if v.len() > 255 { return invalid; } Tlv::SystemDescription(v) }
+            kind::CHASSIS_ID => {
+                if !(2..=256).contains(&v.len()) {
+                    return bad;
+                }
+                Tlv::ChassisId(ChassisId {
+                    subtype: ChassisIdSubtype::from_number(v[0]),
+                    value: &v[1..],
+                })
+            }
+            kind::PORT_ID => {
+                if !(2..=256).contains(&v.len()) {
+                    return bad;
+                }
+                Tlv::PortId(PortId {
+                    subtype: PortIdSubtype::from_number(v[0]),
+                    value: &v[1..],
+                })
+            }
+            kind::TTL => {
+                if v.len() < 2 {
+                    return bad;
+                }
+                Tlv::Ttl(be16(v, 0))
+            }
+            kind::PORT_DESCRIPTION => {
+                if v.len() > 255 {
+                    return invalid;
+                }
+                Tlv::PortDescription(v)
+            }
+            kind::SYSTEM_NAME => {
+                if v.len() > 255 {
+                    return invalid;
+                }
+                Tlv::SystemName(v)
+            }
+            kind::SYSTEM_DESCRIPTION => {
+                if v.len() > 255 {
+                    return invalid;
+                }
+                Tlv::SystemDescription(v)
+            }
             kind::CAPABILITIES => {
-                if v.len() < 4 { return bad; }
+                if v.len() < 4 {
+                    return bad;
+                }
                 let (supported, enabled) = (be16(v, 0), be16(v, 2));
                 // 8.5.8.3: a capability can't be enabled without being present
-                if v.len() > 4 || enabled & !supported != 0 { return invalid; }
+                if v.len() > 4 || enabled & !supported != 0 {
+                    return invalid;
+                }
                 Tlv::Capabilities { supported, enabled }
             }
             kind::MANAGEMENT_ADDRESS => {
                 // address string length (family + address), family, address,
                 // interface numbering subtype, interface number, OID length, OID
-                let [alen, string_and_rest @ ..] = v else { return bad };
-                if !(2..=32).contains(alen) { return bad; }
-                let Some(([family, address @ ..], rest)) = string_and_rest.split_at_checked(*alen as usize) else { return bad };
-                let [numbering, n0, n1, n2, n3, olen, oid @ ..] = rest else { return bad };
-                if oid.len() < *olen as usize { return bad; }
-                if oid.len() > *olen as usize { return Err(Error::BadLength(self.kind)); } // 8.5.9.9 f)
-                if *olen > 128 { return invalid; }
+                let [alen, string_and_rest @ ..] = v else {
+                    return bad;
+                };
+                if !(2..=32).contains(alen) {
+                    return bad;
+                }
+                let Some(([family, address @ ..], rest)) =
+                    string_and_rest.split_at_checked(*alen as usize)
+                else {
+                    return bad;
+                };
+                let [numbering, n0, n1, n2, n3, olen, oid @ ..] = rest else {
+                    return bad;
+                };
+                if oid.len() < *olen as usize {
+                    return bad;
+                }
+                if oid.len() > *olen as usize {
+                    return Err(Error::BadLength(self.kind));
+                } // 8.5.9.9 f)
+                if *olen > 128 {
+                    return invalid;
+                }
                 Tlv::ManagementAddress(ManagementAddress {
-                    family: AddressFamily::from_number(*family), address,
-                    interface_numbering: InterfaceNumbering::from_number(*numbering), interface_number: u32::from_be_bytes([*n0, *n1, *n2, *n3]), oid,
+                    family: AddressFamily::from_number(*family),
+                    address,
+                    interface_numbering: InterfaceNumbering::from_number(*numbering),
+                    interface_number: u32::from_be_bytes([*n0, *n1, *n2, *n3]),
+                    oid,
                 })
             }
-            kind::ORG => { if v.len() < 4 { return bad; } Tlv::Org(Org { oui: [v[0], v[1], v[2]], subtype: v[3], data: &v[4..] }) }
+            kind::ORG => {
+                if v.len() < 4 {
+                    return bad;
+                }
+                Tlv::Org(Org {
+                    oui: [v[0], v[1], v[2]],
+                    subtype: v[3],
+                    data: &v[4..],
+                })
+            }
             _ => Tlv::Unknown(*self),
         })
     }
@@ -137,20 +247,58 @@ impl<'a> Org<'a> {
             // 802.1Q-2022 D.2.2.3: enabled without supported, or a VLAN above 4094, is an error
             (oui::IEEE_8021, dot1::PORT_AND_PROTOCOL_VLAN_ID) if d.len() >= 3 => {
                 let (flags, vlan) = (d[0], be16(d, 1));
-                let enabled_only = flags & (protocol_vlan::SUPPORTED | protocol_vlan::ENABLED) == protocol_vlan::ENABLED;
-                if enabled_only || vlan > 4094 { OrgTlv::Other } else { OrgTlv::PortAndProtocolVlanId { flags, vlan } }
+                let enabled_only = flags & (protocol_vlan::SUPPORTED | protocol_vlan::ENABLED)
+                    == protocol_vlan::ENABLED;
+                if enabled_only || vlan > 4094 {
+                    OrgTlv::Other
+                } else {
+                    OrgTlv::PortAndProtocolVlanId { flags, vlan }
+                }
             }
             // (as `>= 1 + n`, not `> n`: the same, but this way the compiler sees the slice fits)
             #[allow(clippy::int_plus_one)]
-            (oui::IEEE_8021, dot1::PROTOCOL_IDENTITY) if !d.is_empty() && d.len() >= 1 + d[0] as usize => OrgTlv::ProtocolIdentity(&d[1..1 + d[0] as usize]),
+            (oui::IEEE_8021, dot1::PROTOCOL_IDENTITY)
+                if !d.is_empty() && d.len() >= 1 + d[0] as usize =>
+            {
+                OrgTlv::ProtocolIdentity(&d[1..1 + d[0] as usize])
+            }
             // a name longer than the 32 octets the format allows puts the TLV in error
-            (oui::IEEE_8021, dot1::VLAN_NAME) if d.len() >= 3 && d[2] <= 32 && d.len() >= 3 + d[2] as usize => OrgTlv::VlanName { vlan: be16(d, 0), name: &d[3..3 + d[2] as usize] },
-            (oui::IEEE_8021, dot1::VID_USAGE_DIGEST) if d.len() >= 4 => OrgTlv::VidUsageDigest(be32(d, 0)),
-            (oui::IEEE_8021, dot1::MANAGEMENT_VID) if d.len() >= 2 => OrgTlv::ManagementVid(be16(d, 0)),
-            (oui::IEEE_8023, dot3::MAC_PHY) if d.len() >= 5 => OrgTlv::MacPhy { autoneg: d[0], pmd_caps: be16(d, 1), mau_type: MauType::from_number(be16(d, 3)) },
-            (oui::IEEE_8023, dot3::POWER_VIA_MDI) if d.len() >= 3 => OrgTlv::PowerViaMdi { support: d[0], power_pair: d[1], class: d[2], more: &d[3..] },
-            (oui::IEEE_8023, dot3::LINK_AGGREGATION) | (oui::IEEE_8021, dot1::LINK_AGGREGATION) if d.len() >= 5 => OrgTlv::LinkAggregation { status: d[0], port_id: be32(d, 1) },
-            (oui::IEEE_8023, dot3::MAX_FRAME_SIZE) if d.len() >= 2 => OrgTlv::MaxFrameSize(be16(d, 0)),
+            (oui::IEEE_8021, dot1::VLAN_NAME)
+                if d.len() >= 3 && d[2] <= 32 && d.len() >= 3 + d[2] as usize =>
+            {
+                OrgTlv::VlanName {
+                    vlan: be16(d, 0),
+                    name: &d[3..3 + d[2] as usize],
+                }
+            }
+            (oui::IEEE_8021, dot1::VID_USAGE_DIGEST) if d.len() >= 4 => {
+                OrgTlv::VidUsageDigest(be32(d, 0))
+            }
+            (oui::IEEE_8021, dot1::MANAGEMENT_VID) if d.len() >= 2 => {
+                OrgTlv::ManagementVid(be16(d, 0))
+            }
+            (oui::IEEE_8023, dot3::MAC_PHY) if d.len() >= 5 => OrgTlv::MacPhy {
+                autoneg: d[0],
+                pmd_caps: be16(d, 1),
+                mau_type: MauType::from_number(be16(d, 3)),
+            },
+            (oui::IEEE_8023, dot3::POWER_VIA_MDI) if d.len() >= 3 => OrgTlv::PowerViaMdi {
+                support: d[0],
+                power_pair: d[1],
+                class: d[2],
+                more: &d[3..],
+            },
+            (oui::IEEE_8023, dot3::LINK_AGGREGATION) | (oui::IEEE_8021, dot1::LINK_AGGREGATION)
+                if d.len() >= 5 =>
+            {
+                OrgTlv::LinkAggregation {
+                    status: d[0],
+                    port_id: be32(d, 1),
+                }
+            }
+            (oui::IEEE_8023, dot3::MAX_FRAME_SIZE) if d.len() >= 2 => {
+                OrgTlv::MaxFrameSize(be16(d, 0))
+            }
             _ => OrgTlv::Other,
         }
     }
@@ -160,12 +308,29 @@ impl<'a> Org<'a> {
     pub fn is_too_short(&self) -> bool {
         let d = self.data;
         let need = match (self.oui, self.subtype) {
-            (oui::IEEE_8021, dot1::PORT_VLAN_ID) | (oui::IEEE_8021, dot1::MANAGEMENT_VID) | (oui::IEEE_8023, dot3::MAX_FRAME_SIZE) => 2,
+            (oui::IEEE_8021, dot1::PORT_VLAN_ID)
+            | (oui::IEEE_8021, dot1::MANAGEMENT_VID)
+            | (oui::IEEE_8023, dot3::MAX_FRAME_SIZE) => 2,
             (oui::IEEE_8021, dot1::VID_USAGE_DIGEST) => 4,
-            (oui::IEEE_8021, dot1::PORT_AND_PROTOCOL_VLAN_ID) | (oui::IEEE_8023, dot3::POWER_VIA_MDI) => 3,
-            (oui::IEEE_8021, dot1::VLAN_NAME) => if d.len() >= 3 { 3 + d[2] as usize } else { 3 },
-            (oui::IEEE_8021, dot1::PROTOCOL_IDENTITY) => if d.is_empty() { 1 } else { 1 + d[0] as usize },
-            (oui::IEEE_8023, dot3::MAC_PHY) | (oui::IEEE_8023, dot3::LINK_AGGREGATION) | (oui::IEEE_8021, dot1::LINK_AGGREGATION) => 5,
+            (oui::IEEE_8021, dot1::PORT_AND_PROTOCOL_VLAN_ID)
+            | (oui::IEEE_8023, dot3::POWER_VIA_MDI) => 3,
+            (oui::IEEE_8021, dot1::VLAN_NAME) => {
+                if d.len() >= 3 {
+                    3 + d[2] as usize
+                } else {
+                    3
+                }
+            }
+            (oui::IEEE_8021, dot1::PROTOCOL_IDENTITY) => {
+                if d.is_empty() {
+                    1
+                } else {
+                    1 + d[0] as usize
+                }
+            }
+            (oui::IEEE_8023, dot3::MAC_PHY)
+            | (oui::IEEE_8023, dot3::LINK_AGGREGATION)
+            | (oui::IEEE_8021, dot1::LINK_AGGREGATION) => 5,
             _ => 0,
         };
         d.len() < need
@@ -182,8 +347,24 @@ mod tests {
     fn every_place_in_a_value_has_an_answer() {
         let b = [0x11u8, 0x22, 0x33, 0x44, 0x55];
         for at in [0, 1, 2, 3, 4, 5, 6, usize::MAX - 1, usize::MAX] {
-            assert_eq!(be16(&b, at), if at < 4 { u16::from_be_bytes([b[at], b[at + 1]]) } else { 0 }, "be16({at})");
-            assert_eq!(be32(&b, at), if at < 2 { u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) } else { 0 }, "be32({at})");
+            assert_eq!(
+                be16(&b, at),
+                if at < 4 {
+                    u16::from_be_bytes([b[at], b[at + 1]])
+                } else {
+                    0
+                },
+                "be16({at})"
+            );
+            assert_eq!(
+                be32(&b, at),
+                if at < 2 {
+                    u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+                } else {
+                    0
+                },
+                "be32({at})"
+            );
         }
         assert_eq!((be16(&[], 0), be32(&[], 0), be32(&[1, 2, 3], 0)), (0, 0, 0));
     }

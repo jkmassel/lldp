@@ -65,13 +65,18 @@ impl Config {
     /// `txTTL` (9.2.5.22): the TTL to put in each frame sent, `msgTxInterval × msgTxHold + 1`
     /// seconds, at most 65535. 121 by default.
     pub fn ttl(&self) -> u16 {
-        let s = self.tx_interval_s.saturating_mul(self.tx_hold).saturating_add(1);
+        let s = self
+            .tx_interval_s
+            .saturating_mul(self.tx_hold)
+            .saturating_add(1);
         u16::try_from(s).unwrap_or(u16::MAX)
     }
 }
 
 impl Default for Config {
-    fn default() -> Self { Config::DEFAULT }
+    fn default() -> Self {
+        Config::DEFAULT
+    }
 }
 
 /// One device in the table.
@@ -140,24 +145,51 @@ pub struct Agent<const N: usize> {
     /// A frame is to go out at the next poll whatever the interval: the link came up, the
     /// caller's information changed, or a fast start began.
     now: bool,
-    fast: u32,      // frames of a fast start still to go
-    credit: u32,    // frames that may go out right now
-    credit_s: u64,  // the second credit was last earned in
+    fast: u32,     // frames of a fast start still to go
+    credit: u32,   // frames that may go out right now
+    credit_s: u64, // the second credit was last earned in
 }
 
 impl<const N: usize> Agent<N> {
     pub const fn new(config: Config) -> Self {
-        Agent { config, table: [None; N], stats: Stats { frames_out: 0, frames_in: 0, frames_in_errors: 0, frames_not_for_us: 0, inserts: 0, deletes: 0, drops: 0, ageouts: 0 },
-                sent_ms: None, now: true, fast: 0, credit: config.credit_max, credit_s: 0 }
+        Agent {
+            config,
+            table: [None; N],
+            stats: Stats {
+                frames_out: 0,
+                frames_in: 0,
+                frames_in_errors: 0,
+                frames_not_for_us: 0,
+                inserts: 0,
+                deletes: 0,
+                drops: 0,
+                ageouts: 0,
+            },
+            sent_ms: None,
+            now: true,
+            fast: 0,
+            credit: config.credit_max,
+            credit_s: 0,
+        }
     }
 
-    pub fn config(&self) -> &Config { &self.config }
-    pub fn stats(&self) -> &Stats { &self.stats }
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
 
     /// The devices in the table, in the order they were first heard.
-    pub fn neighbors(&self) -> impl Iterator<Item = &Entry> { self.table.iter().flatten() }
-    pub fn len(&self) -> usize { self.neighbors().count() }
-    pub fn is_empty(&self) -> bool { self.table.first().is_none_or(Option::is_none) }
+    pub fn neighbors(&self) -> impl Iterator<Item = &Entry> {
+        self.table.iter().flatten()
+    }
+    pub fn len(&self) -> usize {
+        self.neighbors().count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.table.first().is_none_or(Option::is_none)
+    }
 
     /// The link has come up (9.1.6): whoever was heard says nothing of who is there now, so the
     /// table is cleared; the transmit credit is restored, and a frame goes out at the next poll.
@@ -168,23 +200,34 @@ impl<const N: usize> Agent<N> {
 
     /// The caller's own information has changed (its address, say, or the link's speed): a frame
     /// goes out at the next poll, credit allowing (9.1.1 c)).
-    pub fn local_changed(&mut self) { self.now = true; }
+    pub fn local_changed(&mut self) {
+        self.now = true;
+    }
 
     /// Take in one received frame, whole, from its destination address on (the frame check
     /// sequence not included). `now_ms` is the caller's clock.
     pub fn receive(&mut self, frame: &[u8], now_ms: u64) -> Received {
         let new = match lldp_wire::Frame::new(frame) {
             Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame(&f),
-            Ok(_) => { self.stats.frames_not_for_us = self.stats.frames_not_for_us.wrapping_add(1); return Received::NotForUs; }
+            Ok(_) => {
+                self.stats.frames_not_for_us = self.stats.frames_not_for_us.wrapping_add(1);
+                return Received::NotForUs;
+            }
             Err(e) => Err(e),
         };
         let new = match new {
             Ok(new) => new,
-            Err(e) => { self.stats.frames_in_errors = self.stats.frames_in_errors.wrapping_add(1); return Received::Invalid(e); }
+            Err(e) => {
+                self.stats.frames_in_errors = self.stats.frames_in_errors.wrapping_add(1);
+                return Received::Invalid(e);
+            }
         };
         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
         let expires_ms = now_ms.saturating_add(u64::from(new.ttl) * 1000);
-        let at = self.table.iter().position(|e| e.is_some_and(|e| e.neighbor.same_port(&new)));
+        let at = self
+            .table
+            .iter()
+            .position(|e| e.is_some_and(|e| e.neighbor.same_port(&new)));
         match (at, new.ttl) {
             (Some(at), 0) => {
                 self.remove(at);
@@ -193,27 +236,46 @@ impl<const N: usize> Agent<N> {
             }
             (None, 0) => Received::Shutdown { known: false },
             (Some(at), _) => {
-                let Some(Some(e)) = self.table.get_mut(at) else { return Received::Refreshed };
-                let vlan_moved = new.port_vlan != 0 && e.port_vlan != 0 && new.port_vlan != e.port_vlan;
+                let Some(Some(e)) = self.table.get_mut(at) else {
+                    return Received::Refreshed;
+                };
+                let vlan_moved =
+                    new.port_vlan != 0 && e.port_vlan != 0 && new.port_vlan != e.port_vlan;
                 // the same, but for the time it is good for
                 let mut was = e.neighbor;
                 was.ttl = new.ttl;
                 let same = was == new;
-                if new.port_vlan != 0 { e.port_vlan = new.port_vlan; }
+                if new.port_vlan != 0 {
+                    e.port_vlan = new.port_vlan;
+                }
                 (e.neighbor, e.expires_ms) = (new, expires_ms);
-                if same { Received::Refreshed } else { Received::Updated { vlan_moved } }
+                if same {
+                    Received::Refreshed
+                } else {
+                    Received::Updated { vlan_moved }
+                }
             }
             (None, _) => match self.table.iter_mut().find(|e| e.is_none()) {
                 Some(place) => {
-                    *place = Some(Entry { neighbor: new, port_vlan: new.port_vlan, first_heard_ms: now_ms, expires_ms });
+                    *place = Some(Entry {
+                        neighbor: new,
+                        port_vlan: new.port_vlan,
+                        first_heard_ms: now_ms,
+                        expires_ms,
+                    });
                     self.stats.inserts = self.stats.inserts.wrapping_add(1);
                     // someone new is listening: tell them about us now, and a few times over
                     // (Figure 9-3: a fast start already under way is left to run its course)
-                    if self.fast == 0 { self.fast = self.config.fast_count; }
+                    if self.fast == 0 {
+                        self.fast = self.config.fast_count;
+                    }
                     self.now = true;
                     Received::Inserted
                 }
-                None => { self.stats.drops = self.stats.drops.wrapping_add(1); Received::Dropped }
+                None => {
+                    self.stats.drops = self.stats.drops.wrapping_add(1);
+                    Received::Dropped
+                }
             },
         }
     }
@@ -226,7 +288,10 @@ impl<const N: usize> Agent<N> {
         let mut at = 0;
         while let Some(slot) = self.table.get(at) {
             match slot {
-                Some(e) if now_ms >= e.expires_ms => { self.remove(at); self.stats.ageouts = self.stats.ageouts.wrapping_add(1); }
+                Some(e) if now_ms >= e.expires_ms => {
+                    self.remove(at);
+                    self.stats.ageouts = self.stats.ageouts.wrapping_add(1);
+                }
                 _ => at += 1,
             }
         }
@@ -234,11 +299,25 @@ impl<const N: usize> Agent<N> {
         let s = now_ms / 1000;
         if s > self.credit_s {
             let earned = u32::try_from(s - self.credit_s).unwrap_or(u32::MAX);
-            (self.credit, self.credit_s) = (self.credit.saturating_add(earned).min(self.config.credit_max), s);
+            (self.credit, self.credit_s) = (
+                self.credit
+                    .saturating_add(earned)
+                    .min(self.config.credit_max),
+                s,
+            );
         }
-        let interval_ms = u64::from(if self.fast > 0 { self.config.fast_interval_s } else { self.config.tx_interval_s }) * 1000;
-        let due = self.now || self.sent_ms.is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
-        if !(due && link_up && self.credit > 0) { return false; }
+        let interval_ms = u64::from(if self.fast > 0 {
+            self.config.fast_interval_s
+        } else {
+            self.config.tx_interval_s
+        }) * 1000;
+        let due = self.now
+            || self
+                .sent_ms
+                .is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
+        if !(due && link_up && self.credit > 0) {
+            return false;
+        }
         self.credit -= 1;
         self.fast = self.fast.saturating_sub(1);
         (self.sent_ms, self.now) = (Some(now_ms), false);
@@ -249,6 +328,8 @@ impl<const N: usize> Agent<N> {
     /// Take out the entry at `at`; those after it move up one, so the order stays the order heard.
     fn remove(&mut self, at: usize) {
         let mut moving = None;
-        for place in self.table.iter_mut().skip(at).rev() { moving = core::mem::replace(place, moving); }
+        for place in self.table.iter_mut().skip(at).rev() {
+            moving = core::mem::replace(place, moving);
+        }
     }
 }

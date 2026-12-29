@@ -6,10 +6,15 @@ mod common;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() { print!("{}", common::digest_corpus()); return; }
+    if args.is_empty() {
+        print!("{}", common::digest_corpus());
+        return;
+    }
     for a in args {
         for (i, frame) in common::frames(std::path::Path::new(&a)).iter().enumerate() {
-            if frame.len() >= 14 && frame[12..14] != lldp_wire::ETHERTYPE { continue; }
+            if frame.len() >= 14 && frame[12..14] != lldp_wire::ETHERTYPE {
+                continue;
+            }
             println!("== {a} #{} ({} bytes)", i + 1, frame.len());
             print!("{}", common::digest(frame));
         }
