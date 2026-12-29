@@ -555,3 +555,35 @@ fn c9_2_5_16_poll_restores_the_transmit_credit_when_the_link_comes_up() {
     a.poll(10, Link::Down);
     assert_eq!(burst(&mut a), 5);
 }
+
+#[test]
+fn c9_1_6_frames_that_come_while_the_link_is_said_to_be_down() {
+    let mut a = agent();
+    a.receive(&switch(b"0/1", None), 0);
+    a.receive(&switch(b"0/2", None), 0);
+    a.poll(1000, Link::Down);
+    // heard in the same millisecond, still from the old link, so new when heard later
+    assert_eq!(a.receive(&switch(b"0/1", None), 1000), Received::Refreshed);
+    assert_eq!(a.receive(&switch(b"0/1", None), 2000), Received::Inserted);
+    // and new only once
+    assert_eq!(a.receive(&switch(b"0/1", None), 2001), Received::Refreshed);
+    // another device takes a free place, and the one from the old link stays
+    assert_eq!(a.receive(&switch(b"0/3", None), 2002), Received::Inserted);
+    assert_eq!(ports(&a), ["0/2", "0/1", "0/3"]);
+    // one from the old link that stops is a device that was known
+    let stops = frame(GROUP, SWITCH, b"0/2", 0, b"LAB-SWITCH", None);
+    assert_eq!(a.receive(&stops, 2003), Received::Shutdown { known: true });
+    assert_eq!(
+        (ports(&a), a.stats().deletes),
+        (vec!["0/1".into(), "0/3".into()], 1)
+    );
+}
+
+#[test]
+fn c9_2_5_18_there_is_no_fast_start_for_a_device_that_is_gone_when_the_link_comes_up() {
+    let mut a = agent();
+    a.poll(1000, Link::Down);
+    assert_eq!(a.receive(&switch(b"0/34", None), 1000), Received::Inserted);
+    assert_eq!(sends(&mut a, 5000, 20_000), [5000]);
+    assert!(a.is_empty());
+}

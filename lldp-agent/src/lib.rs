@@ -146,14 +146,6 @@ pub struct Entry {
     pub expires_ms: u64,
 }
 
-impl Entry {
-    /// When its last frame came.
-    fn heard_ms(&self) -> u64 {
-        self.expires_ms
-            .saturating_sub(u64::from(self.neighbor.ttl) * 1000)
-    }
-}
-
 /// The state of the link, for [`Agent::poll`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -297,19 +289,23 @@ impl<const N: usize> Agent<N> {
 
     /// The link has come up after it was down from `down_ms`: do what [`Agent::link_up`] does, but
     /// keep the devices heard since then, because they are on the new link. A fast start for them is
-    /// kept too: [`Agent::poll`] ended the old one when the link went down.
+    /// kept too.
     fn came_up(&mut self, down_ms: u64) {
-        while let Some(at) = self.heard_by(down_ms) {
+        while let Some(at) = self.old_link_entry(down_ms) {
             self.remove(at);
+        }
+        if self.is_empty() {
+            self.fast = 0;
         }
         (self.sent_ms, self.now, self.credit) = (None, true, self.config.credit_max);
     }
 
-    /// The place of a device not heard since `ms`, if there is one.
-    fn heard_by(&self, ms: u64) -> Option<usize> {
+    /// The place of a device from before the link went down, if there is one. When it was first heard
+    /// tells: one that is heard again after that is taken out and added as new.
+    fn old_link_entry(&self, down_ms: u64) -> Option<usize> {
         self.table
             .iter()
-            .position(|e| e.is_some_and(|e| e.heard_ms() <= ms))
+            .position(|e| e.is_some_and(|e| e.first_heard_ms <= down_ms))
     }
 
     /// Call this when the caller's own information changes, such as its address or the link's
@@ -353,9 +349,9 @@ impl<const N: usize> Agent<N> {
             let old = match at {
                 Some(at) => {
                     let entry = self.table.get(at).copied().flatten();
-                    entry.filter(|e| e.heard_ms() <= down_ms).map(|_| at)
+                    entry.filter(|e| e.first_heard_ms <= down_ms).map(|_| at)
                 }
-                None if self.len() == N => self.heard_by(down_ms),
+                None if self.len() == N => self.old_link_entry(down_ms),
                 None => None,
             };
             if let Some(old) = old {

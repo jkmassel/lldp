@@ -1318,7 +1318,7 @@ fn c9_2_7_7_2_the_builder_refuses_a_tlv_that_receivers_discard() {
         // it can still be built on purpose
         let mut b = Builder::new(&mut buf, SRC);
         mandatory(&mut b);
-        let len = b.tlv(kind, &[value]).finish_unchecked().unwrap();
+        let len = b.tlv(kind, &[value]).finish_without_checks().unwrap();
         assert_eq!(&buf[33..33 + value.len()], value);
         assert!(len >= MIN_FRAME_LEN);
     }

@@ -244,7 +244,7 @@ impl<'a> Builder<'a> {
     /// # Errors
     ///
     /// `NoSpace`, as for `finish`.
-    pub fn finish_unchecked(&mut self) -> Result<usize, Error> {
+    pub fn finish_without_checks(&mut self) -> Result<usize, Error> {
         self.tlv(kind::END, &[]);
         if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
             return Err(Error::NoSpace);
@@ -276,7 +276,7 @@ impl<'a> Builder<'a> {
     ///   type (a name over 255 octets, for example), or holds a value the standard doesn't allow;
     /// - `BadLength`: a Management Address TLV added with `tlv` has octets left over.
     pub fn finish(&mut self) -> Result<usize, Error> {
-        self.finish_unchecked()?;
+        self.finish_without_checks()?;
         let frame = Frame::new(self.buf.get(..self.len).unwrap_or_default())?;
         let ttl = frame.validate()?;
         // What validation on receipt doesn't refuse: TLVs that a receiver discards, TLVs the
