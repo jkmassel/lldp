@@ -44,7 +44,7 @@
 //!     neighbour during a fast start makes a frame due at once, but doesn't restart the count.
 //! - **The transmit credit** limits how often frames go out, so that information that keeps
 //!   changing can't flood the link. Each frame uses one credit. There are at most five, and one is
-//!   added each time the clock passes a whole second.
+//!   added each second.
 //! - **Other destinations** (7.4 a)): the agent takes only frames sent to the nearest-bridge
 //!   address. It ignores and counts LLDP frames sent anywhere else.
 //! - **Only one direction** (9.2.5): with [`Config::mode`] the agent can only send or only
@@ -245,14 +245,14 @@ pub struct Agent<const N: usize> {
     config: Config,
     table: [Option<Entry>; N], // entries first, in the order first heard, then `None`s
     stats: Stats,
-    /// When the last frame went out, if one has since the link came up.
-    sent_ms: Option<u64>,
+    /// When the last frame went out. Not used while `now` is set, as it is until the first one.
+    sent_ms: u64,
     /// Whether a frame is due at the next poll, whatever the interval: the link came up, the
     /// caller's information changed, or a fast start began.
     now: bool,
     fast: u32,            // frames of a fast start still to go
     credit: u32,          // frames that may go out right now
-    credit_s: u64,        // the second credit was last earned in
+    credit_ms: u64,       // when the last credit was earned: the next comes one second later
     down_ms: Option<u64>, // when a poll first said the link was down, if it hasn't come up since
     own: Option<MsapId>,  // the chassis and port IDs in our own frames, if we were told
 }
@@ -273,11 +273,11 @@ impl<const N: usize> Agent<N> {
                 drops: 0,
                 ageouts: 0,
             },
-            sent_ms: None,
+            sent_ms: 0,
             now: true,
             fast: 0,
             credit: config.credit_max,
-            credit_s: 0,
+            credit_ms: 0,
             down_ms: None,
             own: None,
         }
@@ -295,7 +295,7 @@ impl<const N: usize> Agent<N> {
         while let Some(at) = self
             .table
             .iter()
-            .position(|e| e.is_some_and(|e| e.neighbor.msap_id() == own))
+            .position(|e| e.as_ref().is_some_and(|e| e.neighbor.msap_id() == own))
         {
             self.remove(at);
         }
@@ -333,7 +333,7 @@ impl<const N: usize> Agent<N> {
     /// since.
     pub fn link_up(&mut self) {
         self.table = [None; N];
-        (self.sent_ms, self.now, self.fast, self.credit) = (None, true, 0, self.config.credit_max);
+        (self.now, self.fast, self.credit) = (true, 0, self.config.credit_max);
         self.down_ms = None;
     }
 
@@ -347,7 +347,7 @@ impl<const N: usize> Agent<N> {
         if self.is_empty() {
             self.fast = 0;
         }
-        (self.sent_ms, self.now, self.credit) = (None, true, self.config.credit_max);
+        (self.now, self.credit) = (true, self.config.credit_max);
     }
 
     /// The place of a device from before the link went down, if there is one. When it was first heard
@@ -355,7 +355,7 @@ impl<const N: usize> Agent<N> {
     fn old_link_entry(&self, down_ms: u64) -> Option<usize> {
         self.table
             .iter()
-            .position(|e| e.is_some_and(|e| e.first_heard_ms <= down_ms))
+            .position(|e| e.as_ref().is_some_and(|e| e.first_heard_ms <= down_ms))
     }
 
     /// Call this when the caller's own information changes, such as its address or the link's
@@ -392,11 +392,11 @@ impl<const N: usize> Agent<N> {
         if self.own == Some(new.msap_id()) {
             return Received::OwnFrame;
         }
-        let expires_ms = now_ms.saturating_add(u64::from(new.ttl) * 1000);
+        let expires_ms = now_ms.saturating_add(u64::from(u32::from(new.ttl) * 1000));
         let mut at = self
             .table
             .iter()
-            .position(|e| e.is_some_and(|e| e.neighbor.same_port(&new)));
+            .position(|e| e.as_ref().is_some_and(|e| e.neighbor.same_port(&new)));
         // a frame that came after the link went down is from the new link: what was heard on the old
         // one says nothing about this device, and makes room for it
         if let Some(down_ms) = self.down_ms.filter(|ms| now_ms > *ms)
@@ -404,7 +404,7 @@ impl<const N: usize> Agent<N> {
         {
             let old = match at {
                 Some(at) => {
-                    let entry = self.table.get(at).copied().flatten();
+                    let entry = self.table.get(at).and_then(Option::as_ref);
                     entry.filter(|e| e.first_heard_ms <= down_ms).map(|_| at)
                 }
                 None if self.len() == N => self.old_link_entry(down_ms),
@@ -430,9 +430,8 @@ impl<const N: usize> Agent<N> {
                     && e.port_vlan.is_some()
                     && new.port_vlan != e.port_vlan;
                 // compare everything except the time to live
-                let mut was = e.neighbor;
-                was.ttl = new.ttl;
-                let same = was == new;
+                e.neighbor.ttl = new.ttl;
+                let same = e.neighbor == new;
                 e.port_vlan = new.port_vlan.or(e.port_vlan);
                 (e.neighbor, e.expires_ms) = (new, expires_ms);
                 if same {
@@ -492,33 +491,27 @@ impl<const N: usize> Agent<N> {
                 _ => at += 1,
             }
         }
-        // add one credit for each second that has passed, up to the maximum
-        let s = now_ms / 1000;
-        if s > self.credit_s {
-            let earned = u32::try_from(s - self.credit_s).unwrap_or(u32::MAX);
-            (self.credit, self.credit_s) = (
-                self.credit
-                    .saturating_add(earned)
-                    .min(self.config.credit_max),
-                s,
-            );
+        // Add one credit for each second that has passed, up to the maximum. The time is cut to 32
+        // bits (49 days), because a 64-bit division is slow and large on a small processor.
+        let passed = u32::try_from(now_ms.saturating_sub(self.credit_ms)).unwrap_or(u32::MAX);
+        if passed >= 1000 {
+            let credit = self.credit.saturating_add(passed / 1000);
+            self.credit = credit.min(self.config.credit_max);
+            self.credit_ms = now_ms - u64::from(passed % 1000);
         }
         let interval_ms = u64::from(if self.fast > 0 {
             self.config.fast_interval_s
         } else {
             self.config.tx_interval_s
         }) * 1000;
-        let due = self.now
-            || self
-                .sent_ms
-                .is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
+        let due = self.now || now_ms.saturating_sub(self.sent_ms) >= interval_ms;
         let may_send = link == Link::Up && self.config.mode != Mode::ReceiveOnly;
         if !(due && may_send && self.credit > 0) {
             return false;
         }
         self.credit -= 1;
         self.fast = self.fast.saturating_sub(1);
-        (self.sent_ms, self.now) = (Some(now_ms), false);
+        (self.sent_ms, self.now) = (now_ms, false);
         self.stats.frames_out = self.stats.frames_out.wrapping_add(1);
         true
     }
@@ -526,9 +519,14 @@ impl<const N: usize> Agent<N> {
     /// Delete the entry at `at`. Those after it move up one place, which keeps them in the order
     /// first heard.
     fn remove(&mut self, at: usize) {
-        let mut moving = None;
-        for place in self.table.iter_mut().skip(at).rev() {
-            moving = core::mem::replace(place, moving);
+        let mut rest = self.table.get_mut(at..).unwrap_or_default();
+        // one swap at a time, so that no entry is copied to the stack
+        while let [here, next, ..] = rest {
+            core::mem::swap(here, next);
+            rest = rest.get_mut(1..).unwrap_or_default();
+        }
+        if let [last] = rest {
+            *last = None;
         }
     }
 }

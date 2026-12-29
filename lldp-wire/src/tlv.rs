@@ -336,9 +336,7 @@ impl<'a> RawTlv<'a> {
     pub fn decode(&self) -> Result<Tlv<'a>, Error> {
         let v = self.value;
         let bad = Err(Error::BadTlv(self.kind));
-        let invalid = Err(Error::InvalidTlv(self.kind));
         Ok(match self.kind {
-            kind::END => Tlv::End,
             kind::CHASSIS_ID => {
                 if !(2..=256).contains(&v.len()) {
                     return bad;
@@ -357,24 +355,26 @@ impl<'a> RawTlv<'a> {
                 }
                 Tlv::Ttl(be16(v, 0))
             }
-            kind::PORT_DESCRIPTION => {
-                if v.len() > 255 {
-                    return invalid;
-                }
-                Tlv::PortDescription(v)
+            _ => return self.decode_optional(),
+        })
+    }
+
+    /// Decode a TLV that isn't one of the first three. Apart from [`RawTlv::decode`], so that a
+    /// program that needs only this doesn't carry the code for the IDs' many forms.
+    pub(crate) fn decode_optional(&self) -> Result<Tlv<'a>, Error> {
+        let v = self.value;
+        let bad = Err(Error::BadTlv(self.kind));
+        let invalid = Err(Error::InvalidTlv(self.kind));
+        Ok(match self.kind {
+            kind::END => Tlv::End,
+            kind::PORT_DESCRIPTION | kind::SYSTEM_NAME | kind::SYSTEM_DESCRIPTION
+                if v.len() > 255 =>
+            {
+                return invalid;
             }
-            kind::SYSTEM_NAME => {
-                if v.len() > 255 {
-                    return invalid;
-                }
-                Tlv::SystemName(v)
-            }
-            kind::SYSTEM_DESCRIPTION => {
-                if v.len() > 255 {
-                    return invalid;
-                }
-                Tlv::SystemDescription(v)
-            }
+            kind::PORT_DESCRIPTION => Tlv::PortDescription(v),
+            kind::SYSTEM_NAME => Tlv::SystemName(v),
+            kind::SYSTEM_DESCRIPTION => Tlv::SystemDescription(v),
             kind::CAPABILITIES => {
                 if v.len() < 4 {
                     return bad;

@@ -232,14 +232,15 @@ impl<'a> Frame<'a> {
     /// - [`Error::BadTlv`]: a TLV this crate knows is too short for its fields, or holds a
     ///   management address of a length the standard doesn't allow.
     pub fn validate(&self) -> Result<u16, Error> {
-        self.walk(|_| {})
+        self.walk(&mut |_| {})
     }
 
     /// Apply the validation rules and hand each optional TLV that survives them to `f`:
     /// TLVs in error or over-long are skipped, and a Management Address TLV with a bad length
     /// ends the walk. A frame can be refused after some TLVs have been handed over, so
     /// callers that collect from `f` must throw away what they have on `Err`.
-    pub(crate) fn walk(&self, mut f: impl FnMut(Tlv<'a>)) -> Result<u16, Error> {
+    // (`dyn`, so that there is one copy of this in the program and not one for each `f`)
+    pub(crate) fn walk(&self, f: &mut dyn FnMut(Tlv<'a>)) -> Result<u16, Error> {
         let mut ttl = 0;
         let mut seen = 0;
         for (i, t) in self.tlvs().enumerate() {
@@ -278,7 +279,7 @@ impl<'a> Frame<'a> {
                     if matches!(t.kind, kind::CHASSIS_ID | kind::PORT_ID | kind::TTL) {
                         return Err(Error::Duplicate(t.kind));
                     }
-                    match t.decode() {
+                    match t.decode_optional() {
                         Err(Error::BadTlv(k)) => return Err(Error::BadTlv(k)), // 9.2.7.7.2 b)
                         Err(Error::BadLength(_)) => break,                     // 8.5.9.9 f)
                         Err(_) => {}                                           // 9.2.7.7.2 c), d)

@@ -1,4 +1,5 @@
 //! A fixed-size summary of one received frame.
+use crate::codes::{ChassisIdSubtype, PortIdSubtype};
 use crate::{ChassisId, Error, Frame, OrgTlv, PortId, Tlv, mdi_power};
 
 /// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
@@ -22,12 +23,14 @@ impl<const N: usize> Text<N> {
         t.push(s);
         t
     }
-    /// For text TLVs: some senders, such as Extreme, include the terminating NUL in the value.
-    fn from_text(mut s: &[u8]) -> Self {
+    /// Replace the text with a text TLV's. Some senders, such as Extreme, include the terminating
+    /// NUL in the value.
+    fn set(&mut self, mut s: &[u8]) {
         while let [rest @ .., 0] = s {
             s = rest;
         }
-        Self::from(s)
+        *self = Self::default(); // the unused bytes are 0, so that equal texts compare equal
+        self.push(s);
     }
     /// The text, cut to `N` bytes. Names and descriptions also lose any NULs at the end. It is
     /// usually UTF-8, but may not be: the sender may use something else, or the cut may fall
@@ -40,11 +43,11 @@ impl<const N: usize> Text<N> {
         self.len == 0
     }
     fn push(&mut self, s: &[u8]) {
-        for &c in s {
-            if (self.len as usize) < N && self.len < 255 {
-                self.bytes[self.len as usize] = c;
-                self.len += 1;
-            }
+        let room = self.bytes.get_mut(self.len as usize..).unwrap_or_default();
+        let n = s.len().min(room.len()).min(255 - self.len as usize);
+        if let (Some(to), Some(from)) = (room.get_mut(..n), s.get(..n)) {
+            to.copy_from_slice(from);
+            self.len += n as u8;
         }
     }
 }
@@ -109,10 +112,11 @@ impl Neighbor {
         // The identity comes from the first two TLVs, which validation has checked.
         let mut ids = frame.tlvs();
         let (chassis, port) = (ids.next(), ids.next());
-        n.ttl = frame.walk(|tlv| match tlv {
-            Tlv::PortDescription(s) => n.port_description = Text::from_text(s),
-            Tlv::SystemName(s) => n.system_name = Text::from_text(s),
-            Tlv::SystemDescription(s) => n.system_description = Text::from_text(s),
+        let mut names = false; // whether any VLAN is named
+        let ttl = frame.walk(&mut |tlv| match tlv {
+            Tlv::PortDescription(s) => n.port_description.set(s),
+            Tlv::SystemName(s) => n.system_name.set(s),
+            Tlv::SystemDescription(s) => n.system_description.set(s),
             Tlv::ManagementAddress(m) => {
                 if n.management_ip.is_none() {
                     n.management_ip = m.ipv4().filter(|ip| *ip != [0; 4]);
@@ -124,39 +128,34 @@ impl Neighbor {
                 OrgTlv::PowerViaMdi { support, .. } => {
                     n.power_sourcing = support & mdi_power::PSE != 0
                 }
+                OrgTlv::VlanName { .. } => names = true,
                 _ => {}
             },
             _ => {}
         })?;
+        n.ttl = ttl;
         if let (Some(Ok(c)), Some(Ok(p))) = (chassis, port) {
-            if let (Ok(Tlv::ChassisId(c_id)), Ok(Tlv::PortId(p_id))) = (c.decode(), p.decode()) {
-                n.chassis_id = match c_id {
-                    ChassisId::Mac(mac) => mac_text(mac),
-                    ChassisId::Ipv4(ip) => ipv4_text(ip),
-                    _ => Text::from(c.value.get(1..).unwrap_or_default()),
-                };
-                n.port_id = match p_id {
-                    PortId::Mac(mac) => mac_text(mac),
-                    PortId::Ipv4(ip) => ipv4_text(ip),
-                    _ => Text::from(p.value.get(1..).unwrap_or_default()),
-                };
-            }
+            const CHASSIS_MAC: u8 = ChassisIdSubtype::MacAddress.number();
+            const CHASSIS_NET: u8 = ChassisIdSubtype::NetworkAddress.number();
+            const PORT_MAC: u8 = PortIdSubtype::MacAddress.number();
+            const PORT_NET: u8 = PortIdSubtype::NetworkAddress.number();
+            n.chassis_id.push_id(c.value, CHASSIS_MAC, CHASSIS_NET);
+            n.port_id.push_id(p.value, PORT_MAC, PORT_NET);
             n.msap = MsapId::hash([c.value], [p.value]);
         }
         // The name of the port's own VLAN, wherever in the frame the name and the ID come
         // (optional TLVs may be in any order).
-        if let Some(vid) = n.port_vlan {
-            let mut name = Text::default();
-            let _ = frame.walk(|tlv| {
+        if let Some(vid) = n.port_vlan.filter(|_| names) {
+            let name = &mut n.port_vlan_name;
+            let _ = frame.walk(&mut |tlv| {
                 if let Tlv::Org(org) = tlv
                     && let OrgTlv::VlanName { vlan, name: text } = org.decode()
                     && vlan == vid
                     && name.is_empty()
                 {
-                    name = Text::from_text(text);
+                    name.set(text);
                 }
             });
-            n.port_vlan_name = name;
         }
         Ok(n)
     }
@@ -236,32 +235,39 @@ fn cut(id: &[u8]) -> &[u8] {
     id.get(..255).unwrap_or(id)
 }
 
-/// `aa:bb:cc:dd:ee:ff`
-fn mac_text(mac: [u8; 6]) -> Text<ID_LEN> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut t = Text::default();
-    for (i, &b) in mac.iter().enumerate() {
-        if i > 0 {
-            t.push(b":");
+impl Text<ID_LEN> {
+    /// Add an ID as text. `value` is its subtype and then the ID. `mac` and `net` are the subtypes
+    /// of a MAC address and a network address, which differ between chassis and port IDs.
+    fn push_id(&mut self, value: &[u8], mac: u8, net: u8) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        match value {
+            // `aa:bb:cc:dd:ee:ff`
+            [subtype, id @ ..] if *subtype == mac && id.len() == 6 => {
+                let mut text = [b':'; 17];
+                for (to, &b) in text.chunks_mut(3).zip(id) {
+                    if let [high, low, ..] = to {
+                        (*high, *low) = (HEX[(b >> 4) as usize], HEX[(b & 15) as usize]);
+                    }
+                }
+                self.push(&text);
+            }
+            // `192.0.2.1`
+            [subtype, 1, ip @ ..] if *subtype == net && ip.len() == 4 => {
+                for (i, &b) in ip.iter().enumerate() {
+                    if i > 0 {
+                        self.push(b".");
+                    }
+                    if b >= 100 {
+                        self.push(&[b'0' + b / 100]);
+                    }
+                    if b >= 10 {
+                        self.push(&[b'0' + b / 10 % 10]);
+                    }
+                    self.push(&[b'0' + b % 10]);
+                }
+            }
+            [_, id @ ..] => self.push(id),
+            [] => {}
         }
-        t.push(&[HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
     }
-    t
-}
-/// `192.0.2.1`
-fn ipv4_text(ip: [u8; 4]) -> Text<ID_LEN> {
-    let mut t = Text::default();
-    for (i, &b) in ip.iter().enumerate() {
-        if i > 0 {
-            t.push(b".");
-        }
-        if b >= 100 {
-            t.push(&[b'0' + b / 100]);
-        }
-        if b >= 10 {
-            t.push(&[b'0' + b / 10 % 10]);
-        }
-        t.push(&[b'0' + b % 10]);
-    }
-    t
 }

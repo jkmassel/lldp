@@ -40,7 +40,7 @@ impl ChassisIdSubtype {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::ChassisComponent => 1,
             Self::InterfaceAlias => 2,
@@ -90,7 +90,7 @@ impl PortIdSubtype {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::InterfaceAlias => 1,
             Self::PortComponent => 2,
@@ -128,7 +128,7 @@ impl AddressFamily {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::Ipv4 => 1,
             Self::Ipv6 => 2,
@@ -161,7 +161,7 @@ impl InterfaceNumbering {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::Unknown => 1,
             Self::IfIndex => 2,
@@ -207,7 +207,7 @@ impl MauType {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u16 {
+    pub const fn number(self) -> u16 {
         match self {
             Self::Unknown => 0,
             Self::Base10THalf => 10,

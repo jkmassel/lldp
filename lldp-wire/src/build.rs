@@ -79,9 +79,7 @@ impl<'a> Builder<'a> {
             .and_then(|rest| rest.get_mut(..s.len()))
         {
             Some(room) => {
-                for (to, from) in room.iter_mut().zip(s) {
-                    *to = *from;
-                }
+                room.copy_from_slice(s);
                 self.len += s.len();
             }
             None => self.overflow = true,
@@ -262,11 +260,10 @@ impl<'a> Builder<'a> {
         if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
             return Err(Error::NoSpace);
         }
-        while !self.overflow && self.len < MIN_FRAME_LEN {
-            self.put(&[0]);
-        }
-        if self.overflow {
-            return Err(Error::NoSpace);
+        if self.len < MIN_FRAME_LEN {
+            let padding = self.buf.get_mut(self.len..MIN_FRAME_LEN);
+            padding.ok_or(Error::NoSpace)?.fill(0);
+            self.len = MIN_FRAME_LEN;
         }
         Ok(self.len)
     }
@@ -294,15 +291,16 @@ impl<'a> Builder<'a> {
         let ttl = frame.validate()?;
         // What validation on receipt doesn't refuse: TLVs that a receiver discards, TLVs the
         // standard allows once per frame, and a shutdown frame with more than the mandatory three.
-        for (i, t) in frame.tlvs().enumerate() {
-            let Ok(t) = t else { break };
+        let mut rest = frame.tlvs();
+        let _ = (rest.next(), rest.next(), rest.next()); // the mandatory three
+        while let Some(Ok(t)) = rest.next() {
             if t.kind == kind::END {
                 break;
             }
-            if i >= 3 && ttl == 0 {
+            if ttl == 0 {
                 return Err(Error::ShutdownNotEmpty);
             }
-            if let Tlv::Org(org) = t.decode()?
+            if let Tlv::Org(org) = t.decode_optional()?
                 && org.is_in_error()
             {
                 return Err(Error::InvalidTlv(t.kind));
@@ -315,7 +313,10 @@ impl<'a> Builder<'a> {
             fn address(v: &[u8]) -> Option<&[u8]> {
                 v.get(..=*v.first()? as usize)
             }
-            for later in frame.tlvs().skip(i + 1) {
+            if !once && t.kind != kind::MANAGEMENT_ADDRESS {
+                continue;
+            }
+            for later in rest.clone() {
                 let Ok(later) = later else { break };
                 if later.kind != t.kind {
                     continue;
