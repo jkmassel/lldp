@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        toolchain: [stable, "1.88"]
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy
+      - run: rustup target add thumbv6m-none-eabi
+      - run: lldp-wire/tools/fetch_corpus.sh
+      - run: cargo test --workspace
+      - run: cargo build --workspace --target thumbv6m-none-eabi   # no std
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+        if: matrix.toolchain == 'stable'

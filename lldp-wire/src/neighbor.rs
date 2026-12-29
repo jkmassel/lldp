@@ -1,0 +1,146 @@
+//! A fixed-size digest of one received frame.
+use crate::{kind, mdi_power, AddressFamily, ChassisIdSubtype, Error, Frame, OrgTlv, PortIdSubtype, RawTlv, Tlv};
+
+/// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Text<const N: usize> { len: u8, bytes: [u8; N] }
+impl<const N: usize> Default for Text<N> { fn default() -> Self { Text { len: 0, bytes: [0; N] } } }
+impl<const N: usize> Text<N> {
+    pub fn from(s: &[u8]) -> Self { let mut t = Self::default(); t.push(s); t }
+    /// For text TLVs: some senders (Extreme, for one) include the terminating NUL in the value.
+    fn from_text(mut s: &[u8]) -> Self {
+        while let [rest @ .., 0] = s { s = rest; }
+        Self::from(s)
+    }
+    pub fn as_bytes(&self) -> &[u8] { self.bytes.get(..self.len as usize).unwrap_or_default() }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    fn push(&mut self, s: &[u8]) {
+        for &c in s { if (self.len as usize) < N && self.len < 255 { self.bytes[self.len as usize] = c; self.len += 1; } }
+    }
+}
+
+pub const ID_LEN: usize = 40;
+pub const NAME_LEN: usize = 48;
+pub const DESCRIPTION_LEN: usize = 96;
+pub const VLAN_NAME_LEN: usize = 32;
+
+/// What the device at the other end of the cable says about itself and about our port.
+/// Everything is copied out of the frame, so this can be kept after the frame is gone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Neighbor {
+    /// As text: a MAC address as `aa:bb:cc:dd:ee:ff`, an IPv4 address dotted, anything else as sent.
+    pub chassis_id: Text<ID_LEN>,
+    /// Likewise. On a switch this is its name for the port we are plugged into.
+    pub port_id: Text<ID_LEN>,
+    /// Seconds this stays valid from when it was received; 0 = the sender is going away.
+    pub ttl: u16,
+    pub port_description: Text<NAME_LEN>,
+    pub system_name: Text<NAME_LEN>,
+    pub system_description: Text<DESCRIPTION_LEN>,
+    /// The first IPv4 management address; 0.0.0.0 = none sent.
+    pub management_ip: [u8; 4],
+    /// The port's untagged VLAN (IEEE 802.1 Port VLAN ID); 0 = not sent.
+    pub port_vlan: u16,
+    /// That VLAN's name, if the sender lists it.
+    pub port_vlan_name: Text<VLAN_NAME_LEN>,
+    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none (AV-over-IP
+    /// encoders have been seen to send a literal 0).
+    pub max_frame_size: u16,
+    /// The sender says it can source power on this port (IEEE 802.3 Power via MDI, PSE).
+    pub power_sourcing: bool,
+    /// A hash of the complete chassis ID and port ID (subtypes included). The text above is
+    /// cut to `ID_LEN`; identity is decided on the whole identifiers, as the standard defines
+    /// it (the "MSAP identifier", 9.2.7.7.1).
+    msap: u64,
+}
+
+impl Neighbor {
+    /// Digest a frame. Fails where [`Frame::validate`] does. Optional TLVs the standard says
+    /// to discard (in error, over-long, or cut off by the end of the frame) are left out, and
+    /// so is everything after a time-to-live of zero.
+    pub fn from_frame(frame: &Frame) -> Result<Neighbor, Error> {
+        let mut n = Neighbor::default();
+        // The identity comes from the first two TLVs, which validation has vouched for.
+        let mut ids = frame.tlvs();
+        let (chassis, port) = (ids.next(), ids.next());
+        n.ttl = frame.walk(|tlv| match tlv {
+            Tlv::PortDescription(s) => n.port_description = Text::from_text(s),
+            Tlv::SystemName(s) => n.system_name = Text::from_text(s),
+            Tlv::SystemDescription(s) => n.system_description = Text::from_text(s),
+            Tlv::ManagementAddress(m) => if n.management_ip == [0; 4] && let Some(ip) = m.ipv4() { n.management_ip = ip; },
+            Tlv::Org(org) => match org.decode() {
+                OrgTlv::PortVlanId(v) => n.port_vlan = v,
+                OrgTlv::MaxFrameSize(s) => n.max_frame_size = s,
+                OrgTlv::PowerViaMdi { support, .. } => n.power_sourcing = support & mdi_power::PSE != 0,
+                _ => {}
+            },
+            _ => {}
+        })?;
+        if let (Some(Ok(c)), Some(Ok(p))) = (chassis, port) {
+            if let (Ok(Tlv::ChassisId(c_id)), Ok(Tlv::PortId(p_id))) = (c.decode(), p.decode()) {
+                n.chassis_id = id_text(c_id.value, c_id.subtype == ChassisIdSubtype::MacAddress, c_id.subtype == ChassisIdSubtype::NetworkAddress);
+                n.port_id = id_text(p_id.value, p_id.subtype == PortIdSubtype::MacAddress, p_id.subtype == PortIdSubtype::NetworkAddress);
+            }
+            n.msap = msap_hash(&c, &p);
+        }
+        // The name of the port's own VLAN, wherever in the frame the name and the ID come
+        // (optional TLVs may be in any order).
+        if n.port_vlan != 0 {
+            let (vid, mut name) = (n.port_vlan, Text::default());
+            let _ = frame.walk(|tlv| if let Tlv::Org(org) = tlv
+                && let OrgTlv::VlanName { vlan, name: text } = org.decode() && vlan == vid && name.is_empty() { name = Text::from_text(text); });
+            n.port_vlan_name = name;
+        }
+        Ok(n)
+    }
+    /// Digest a raw Ethernet frame.
+    pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> { Self::from_frame(&Frame::new(bytes)?) }
+
+    /// Same device and port? (To keep to one neighbour when several are heard.) Decided on
+    /// the complete chassis and port identifiers, not on the text digests.
+    pub fn same_port(&self, other: &Neighbor) -> bool {
+        self.msap == other.msap && self.chassis_id == other.chassis_id && self.port_id == other.port_id
+    }
+    /// Same device and port, and no sign that the port's VLAN changed: the two announce the
+    /// same port VLAN, or at least one of them announces none. (A frame can lack the VLAN
+    /// TLV for reasons other than a move: the sender may not send one, or the frame may have
+    /// been cut short, which the standard still accepts.)
+    pub fn same_attachment(&self, other: &Neighbor) -> bool {
+        self.same_port(other) && (self.port_vlan == other.port_vlan || self.port_vlan == 0 || other.port_vlan == 0)
+    }
+}
+
+/// FNV-1a over both identifier TLVs' values (subtype octet first), with the chassis ID's length
+/// mixed in so the boundary between the two can't shift unnoticed.
+fn msap_hash(chassis: &RawTlv, port: &RawTlv) -> u64 {
+    debug_assert!(chassis.kind == kind::CHASSIS_ID && port.kind == kind::PORT_ID);
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let mut eat = |b: u8| { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01B3); };
+    eat(chassis.value.len() as u8); eat((chassis.value.len() >> 8) as u8);
+    for &b in chassis.value { eat(b); }
+    for &b in port.value { eat(b); }
+    h
+}
+
+/// A chassis or port ID as text: a MAC address in hex, an IPv4 network address dotted (the
+/// family number leads a network address), anything else as it was sent.
+fn id_text(value: &[u8], mac: bool, network: bool) -> Text<ID_LEN> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut t = Text::default();
+    if mac && value.len() == 6 {
+        for (i, &b) in value.iter().enumerate() {
+            if i > 0 { t.push(b":"); }
+            t.push(&[HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
+        }
+    } else if network && value.len() == 5 && AddressFamily::from_number(value[0]) == AddressFamily::Ipv4 {
+        for (i, &b) in value[1..].iter().enumerate() {
+            if i > 0 { t.push(b"."); }
+            if b >= 100 { t.push(&[b'0' + b / 100]); }
+            if b >= 10 { t.push(&[b'0' + b / 10 % 10]); }
+            t.push(&[b'0' + b % 10]);
+        }
+    } else {
+        t.push(value);
+    }
+    t
+}

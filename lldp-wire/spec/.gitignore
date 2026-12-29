@@ -1,0 +1,4 @@
+# IEEE standards are copyrighted, and these are personal licensed copies: keep them local.
+*.pdf
+802.*.txt
+LLDP-*.txt

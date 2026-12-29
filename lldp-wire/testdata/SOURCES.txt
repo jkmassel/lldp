@@ -1,0 +1,18 @@
+None of these files is in the repository. tools/fetch_corpus.sh gets them.
+tcpdump: https://github.com/the-tcpdump-group/tcpdump at eebca9915dc33ce4724ca55010c507c80f519c1b
+  tests/LLDP_and_CDP.pcap
+  tests/lldp-app-priority.pcap
+  tests/lldp-infinite-loop-1.pcap
+  tests/lldp-infinite-loop-2.pcap
+  tests/lldp_8021_linkagg.pcap
+  tests/lldp_8023_mtu-oobr.pcap
+  tests/lldp_asan.pcap
+  tests/lldp_mgmt_addr_tlv_asan.pcap
+  tests/lldp_mudurl.pcap
+lldpd: https://github.com/lldpd/lldpd at f3408d1786cd71a6f1c705e4fa8eae88f1cb7514
+  tests/fuzzing_seed_corpus/fuzz_lldp_seed_corpus/lldp.0.raw
+  tests/fuzzing_seed_corpus/fuzz_lldp_seed_corpus/lldp.1.raw
+  tests/integration/data/8023bt.pcap
+  tests/integration/data/connectx.pcap
+  tests/integration/data/med-loc-malformed.pcap
+  tests/integration/data/sg200.pcap

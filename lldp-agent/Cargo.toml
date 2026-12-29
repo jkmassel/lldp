@@ -1,0 +1,18 @@
+[package]
+name = "lldp-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "An LLDP (IEEE 802.1AB) agent for firmware: the neighbour table and the timing of what is sent. no_std, no allocation"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["lldp", "802-1ab", "ethernet", "no-std", "embedded"]
+categories = ["network-programming", "embedded", "no-std"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+lldp-wire.workspace = true
+
+[lints]
+workspace = true

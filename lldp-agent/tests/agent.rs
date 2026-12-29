@@ -1,0 +1,227 @@
+//! The agent, rule by rule, over frames assembled byte by byte and a clock the test moves. The
+//! clause each test is for is in its name where there is one (`c9_1_5` is clause 9.1.5).
+use lldp_agent::{Agent, Config, Received};
+
+const GROUP: [u8; 6] = lldp_agent::lldp_wire::NEAREST_BRIDGE;
+const SWITCH: [u8; 6] = [0x54, 0x07, 0x7D, 0xC0, 0xDE, 0x9D];
+const OTHER: [u8; 6] = [0x3C, 0x5C, 0xF1, 0xC0, 0xDE, 0x00];
+
+fn tlv(kind: u8, value: &[u8]) -> Vec<u8> { [&((kind as u16) << 9 | value.len() as u16).to_be_bytes()[..], value].concat() }
+/// A frame to `to` from the device whose chassis is `chassis`, of the port it calls `port`, good
+/// for `ttl` seconds, with a system name, and with the port's VLAN if it says one.
+fn frame(to: [u8; 6], chassis: [u8; 6], port: &[u8], ttl: u16, name: &[u8], vlan: Option<u16>) -> Vec<u8> {
+    let mut f = [&to[..], &chassis, &[0x88, 0xCC]].concat();
+    f.extend(tlv(1, &[&[4u8][..], &chassis].concat())); // chassis ID: a MAC address
+    f.extend(tlv(2, &[&[5u8][..], port].concat()));     // port ID: an interface name
+    f.extend(tlv(3, &ttl.to_be_bytes()));
+    f.extend(tlv(5, name));
+    if let Some(v) = vlan { f.extend(tlv(127, &[&[0x00, 0x80, 0xC2, 0x01][..], &v.to_be_bytes()].concat())); } // IEEE 802.1 Port VLAN ID
+    f.extend(tlv(0, &[]));
+    f.resize(f.len().max(60), 0);
+    f
+}
+fn switch(port: &[u8], vlan: Option<u16>) -> Vec<u8> { frame(GROUP, SWITCH, port, 120, b"LAB-SWITCH", vlan) }
+fn other(port: &[u8]) -> Vec<u8> { frame(GROUP, OTHER, port, 120, b"eero", None) }
+
+type Small = Agent<4>;
+fn agent() -> Small { Agent::new(Config::DEFAULT) }
+/// The ports of the devices in the table, in its order.
+fn ports<const N: usize>(a: &Agent<N>) -> Vec<String> { a.neighbors().map(|e| String::from_utf8(e.neighbor.port_id.as_bytes().to_vec()).unwrap()).collect() }
+/// When frames went out, polling every 10 ms from `from` for `ms`, the link up.
+fn sends<const N: usize>(a: &mut Agent<N>, from: u64, ms: u64) -> Vec<u64> { (from..from + ms).step_by(10).filter(|&t| a.poll(t, true)).collect() }
+
+#[test]
+fn c9_2_5_22_the_ttl_to_send_is_the_interval_times_the_hold_and_one() {
+    assert_eq!(Config::DEFAULT.ttl(), 121);
+    assert_eq!(Config { tx_interval_s: 30_000, ..Config::DEFAULT }.ttl(), u16::MAX, "at most 65535");
+}
+
+#[test]
+fn c9_1_5_each_device_is_kept_by_its_msap_in_the_order_first_heard() {
+    let mut a = agent();
+    assert_eq!(a.receive(&switch(b"0/34", Some(5)), 0), Received::Inserted);
+    assert_eq!(a.receive(&switch(b"0/40", Some(5)), 1), Received::Inserted, "the same chassis, another port: another MSAP");
+    assert_eq!(a.receive(&other(b"2"), 2), Received::Inserted);
+    assert_eq!(ports(&a), ["0/34", "0/40", "2"]);
+    // heard again, each is where it was
+    assert_eq!(a.receive(&switch(b"0/40", Some(5)), 3), Received::Refreshed);
+    assert_eq!(ports(&a), ["0/34", "0/40", "2"]);
+    assert_eq!((a.stats().frames_in, a.stats().inserts), (4, 3));
+}
+
+#[test]
+fn c9_1_5_a_frame_replaces_what_the_device_said_before() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", Some(5)), 0);
+    assert_eq!(a.receive(&frame(GROUP, SWITCH, b"0/34", 120, b"RENAMED", Some(5)), 1000), Received::Updated { vlan_moved: false });
+    assert_eq!(a.neighbors().next().unwrap().neighbor.system_name.as_bytes(), b"RENAMED");
+    // a different TTL alone is no update
+    assert_eq!(a.receive(&frame(GROUP, SWITCH, b"0/34", 60, b"RENAMED", Some(5)), 2000), Received::Refreshed);
+}
+
+#[test]
+fn a_port_vlan_that_changes_is_a_move_and_one_left_out_is_not() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", Some(5)), 0);
+    assert_eq!(a.receive(&switch(b"0/34", Some(7)), 1), Received::Updated { vlan_moved: true });
+    // without the VLAN: an update (what it says is different), not a move...
+    assert_eq!(a.receive(&switch(b"0/34", None), 2), Received::Updated { vlan_moved: false });
+    assert_eq!((a.neighbors().next().unwrap().neighbor.port_vlan, a.neighbors().next().unwrap().port_vlan), (0, 7), "as sent, and as last known");
+    // ...nor does it hide one: the VLAN last known is what the next one is held to
+    assert_eq!(a.receive(&switch(b"0/34", Some(7)), 3), Received::Updated { vlan_moved: false });
+    a.receive(&switch(b"0/34", None), 4);
+    assert_eq!(a.receive(&switch(b"0/34", Some(5)), 5), Received::Updated { vlan_moved: true });
+}
+
+#[test]
+fn c9_2_7_5_an_entry_ages_out_when_its_time_to_live_runs_out() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 3000); // good for 120 s from 3 s
+    a.poll(122_999, true);
+    assert_eq!(a.len(), 1, "gone early");
+    a.poll(123_000, true);
+    assert_eq!((a.len(), a.stats().ageouts), (0, 1));
+    // each frame gives it its time again
+    a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 200_000);
+    a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 205_000);
+    a.poll(214_999, true);
+    assert_eq!(a.len(), 1);
+    a.poll(215_000, true);
+    assert!(a.is_empty());
+    // and heard after that, it is new: the table has forgotten it
+    assert_eq!(a.receive(&switch(b"0/34", None), 216_000), Received::Inserted);
+}
+
+#[test]
+fn c8_5_4_a_ttl_of_zero_deletes_the_device_at_once() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 0);
+    a.receive(&other(b"2"), 0);
+    assert_eq!(a.receive(&frame(GROUP, SWITCH, b"0/34", 0, b"", None), 10), Received::Shutdown { known: true });
+    assert_eq!((ports(&a), a.stats().deletes), (vec!["2".to_string()], 1));
+    // one from a device never heard changes nothing
+    assert_eq!(a.receive(&frame(GROUP, SWITCH, b"0/99", 0, b"", None), 20), Received::Shutdown { known: false });
+    assert_eq!((a.len(), a.stats().deletes), (1, 1));
+    // back again, it is new
+    assert_eq!(a.receive(&switch(b"0/34", None), 30), Received::Inserted);
+    assert_eq!(ports(&a), ["2", "0/34"]);
+}
+
+#[test]
+fn c9_1_4_a_full_table_keeps_those_it_has_and_counts_the_rest() {
+    let mut a = agent();
+    for p in ["a", "b", "c", "d"] { assert_eq!(a.receive(&other(p.as_bytes()), 0), Received::Inserted); }
+    assert_eq!(a.receive(&other(b"e"), 0), Received::Dropped);
+    assert_eq!((ports(&a), a.stats().drops), (vec!["a", "b", "c", "d"].into_iter().map(String::from).collect::<Vec<_>>(), 1));
+    // when one goes, there is room
+    a.receive(&frame(GROUP, OTHER, b"b", 0, b"", None), 1);
+    assert_eq!(a.receive(&other(b"e"), 2), Received::Inserted);
+    assert_eq!(ports(&a), ["a", "c", "d", "e"]);
+}
+
+#[test]
+fn c7_4_frames_not_to_the_nearest_bridge_address_are_passed_over() {
+    let mut a = agent();
+    assert_eq!(a.receive(&frame([0xFF; 6], OTHER, b"2", 120, b"", None), 0), Received::NotForUs);
+    assert_eq!(a.receive(&frame(lldp_agent::lldp_wire::NEAREST_CUSTOMER_BRIDGE, SWITCH, b"0/34", 120, b"", None), 0), Received::NotForUs);
+    assert!(a.is_empty());
+    assert_eq!((a.stats().frames_not_for_us, a.stats().frames_in), (2, 0));
+}
+
+#[test]
+fn c9_2_7_7_a_frame_the_standard_refuses_leaves_the_table_alone() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", Some(5)), 0);
+    let good = switch(b"0/34", Some(7));
+    let ttl = good.windows(4).position(|w| w == [0x06, 0x02, 0x00, 0x78]).unwrap();
+    let mut broken = good[..ttl + 4].to_vec();
+    broken.extend_from_slice(&[0x0E, 0x02, 0x00, 0x04]); // a capabilities TLV of two bytes
+    broken.resize(60, 0);
+    assert!(matches!(a.receive(&broken, 1), Received::Invalid(_)));
+    assert!(matches!(a.receive(&good[..13], 2), Received::Invalid(_)), "too short to be a frame");
+    assert_eq!((a.neighbors().next().unwrap().port_vlan, a.stats().frames_in_errors), (5, 2));
+}
+
+#[test]
+fn c9_2_5_7_a_frame_every_thirty_seconds() {
+    let mut a = agent();
+    assert_eq!(sends(&mut a, 0, 95_000), [0, 30_000, 60_000, 90_000]);
+    assert_eq!(a.stats().frames_out, 4);
+}
+
+#[test]
+fn c9_1_6_nothing_goes_out_over_a_link_that_is_down_and_the_table_stands_until_it_ages() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 0);
+    assert!(!(0..40_000).step_by(10).any(|t| a.poll(t, false)));
+    assert_eq!((a.stats().frames_out, a.len()), (0, 1));
+    a.poll(121_000, false);
+    assert!(a.is_empty(), "aged out all the same");
+}
+
+#[test]
+fn c9_1_6_when_the_link_comes_up_the_table_is_cleared_and_a_frame_goes_at_once() {
+    let mut a = agent();
+    a.receive(&switch(b"0/34", None), 0);
+    sends(&mut a, 0, 5000); // (the fast start)
+    a.link_up();
+    assert!(a.is_empty());
+    assert_eq!(sends(&mut a, 5000, 40_000), [5000, 35_000], "at once, then every thirty seconds");
+}
+
+#[test]
+fn c9_2_5_18_a_new_neighbour_gets_four_frames_a_second_apart() {
+    let mut a = agent();
+    sends(&mut a, 0, 7000);
+    a.receive(&switch(b"0/34", None), 7005);
+    assert_eq!(sends(&mut a, 7010, 40_000), [7010, 8010, 9010, 10_010, 40_010]);
+    // the same one heard again is not new
+    a.receive(&switch(b"0/34", None), 41_000);
+    assert_eq!(sends(&mut a, 41_000, 5000), Vec::<u64>::new());
+}
+
+#[test]
+fn figure_9_3_a_fast_start_under_way_is_left_to_run_its_course() {
+    let mut a = agent();
+    sends(&mut a, 0, 7000);
+    a.receive(&switch(b"0/34", None), 7005);
+    let mut out = sends(&mut a, 7010, 1500);
+    // a second neighbour, mid-way: a frame at once, but the count goes on from where it was
+    a.receive(&other(b"2"), 8515);
+    out.extend(sends(&mut a, 8520, 31_500));
+    assert_eq!(out, [7010, 8010, 8520, 9520, 39_520], "four in all, and then thirty seconds after the last");
+}
+
+#[test]
+fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
+    let mut a = agent();
+    let mut out = vec![];
+    for t in (0..10_000).step_by(10) { a.local_changed(); if a.poll(t, true) { out.push(t); } }
+    assert_eq!(out[..5], [0, 10, 20, 30, 40], "five at once");
+    assert_eq!(out[5..], [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000], "then one a second");
+    // left alone the credit comes back, but never to more than five
+    let idle = (10_000..70_000).step_by(10).filter(|&t| a.poll(t, true)).count();
+    let burst = (70_000..70_050).step_by(10).filter(|&t| { a.local_changed(); a.poll(t, true) }).count();
+    assert_eq!((idle, burst), (2, 5));
+    // a poll seconds after the last earns all of them at once
+    let mut b = agent();
+    for t in 0..5 { b.local_changed(); b.poll(t, true); }
+    assert!(!{ b.local_changed(); b.poll(5, true) }, "spent");
+    b.poll(9_000, true);
+    let again = (0..6).filter(|_| { b.local_changed(); b.poll(9_001, true) }).count();
+    assert_eq!(again, 4, "five earned, one of them spent on the poll at 9 s");
+}
+
+#[test]
+fn c9_1_1_c_a_local_change_sends_a_frame_at_once() {
+    let mut a = agent();
+    sends(&mut a, 0, 5000);
+    a.local_changed();
+    assert_eq!(sends(&mut a, 5000, 31_000), [5000, 35_000], "at once, and thirty seconds counted from it");
+}
+
+#[test]
+fn an_agent_fits_in_a_static_and_a_large_one_costs_its_table_and_nothing_more() {
+    static _A: Agent<8> = Agent::new(Config::DEFAULT);
+    assert!(core::mem::size_of::<Agent<8>>() < 8 * core::mem::size_of::<lldp_agent::Entry>() + 128);
+}
