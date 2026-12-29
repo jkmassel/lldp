@@ -19,6 +19,7 @@ pub struct Builder<'a> {
     buf: &'a mut [u8],
     len: usize,
     overflow: bool,
+    ended: bool, // the End TLV has been written
 }
 
 impl<'a> Builder<'a> {
@@ -32,6 +33,7 @@ impl<'a> Builder<'a> {
             buf,
             len: 0,
             overflow: false,
+            ended: false,
         };
         b.put(&destination);
         b.put(&source);
@@ -152,7 +154,8 @@ impl<'a> Builder<'a> {
     /// # frame.finish().unwrap();
     /// ```
     ///
-    /// If a capability is listed as both, it is sent as enabled. To send bits as they are, such as
+    /// For a list kept in a slice, pass `list.iter().copied()`. If a capability is listed as both, it
+    /// is sent as enabled. To send bits as they are, such as
     /// ones received from another device, use [`tlv`](Builder::tlv) with
     /// [`kind::CAPABILITIES`](crate::kind::CAPABILITIES).
     pub fn capabilities(&mut self, list: impl IntoIterator<Item = Supported>) -> &mut Self {
@@ -239,13 +242,17 @@ impl<'a> Builder<'a> {
     }
 
     /// Finish the frame without checking its TLVs, and return its length. Use this to test how other
-    /// software handles a bad frame. For anything else, use [`finish`](Builder::finish).
+    /// software handles a bad frame, also after [`finish`](Builder::finish) has refused it. For
+    /// anything else, use `finish`.
     ///
     /// # Errors
     ///
     /// `NoSpace`, as for `finish`.
     pub fn finish_without_checks(&mut self) -> Result<usize, Error> {
-        self.tlv(kind::END, &[]);
+        if !self.ended {
+            self.tlv(kind::END, &[]);
+            self.ended = true;
+        }
         if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
             return Err(Error::NoSpace);
         }

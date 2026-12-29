@@ -167,7 +167,8 @@ pub enum Received {
     NotForUs,
     /// Refused by the standard's validation (9.2.7.7): the table is unchanged.
     Invalid(lldp_wire::Error),
-    /// A new device, added to the table.
+    /// A new device, added to the table. A device heard before the link went down is new again when it
+    /// is heard after a poll with [`Link::Down`].
     Inserted,
     /// A known device, and nothing in its [`Neighbor`] has changed except perhaps the time to
     /// live. Changes to what `Neighbor` doesn't keep, such as capabilities or link speed, are not
@@ -279,7 +280,8 @@ impl<const N: usize> Agent<N> {
     ///
     /// [`Agent::poll`] does this when it is told [`Link::Down`] and then [`Link::Up`], except that it
     /// keeps the devices heard in between. Call this only if the link may go down and come up again
-    /// between two polls. Call it before the next poll, and before passing on the frames received
+    /// between two polls, or if you would rather tell the agent yourself: then pass [`Link::Busy`]
+    /// while the link is down. Call it before the next poll, and before passing on the frames received
     /// since.
     pub fn link_up(&mut self) {
         self.table = [None; N];

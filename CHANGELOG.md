@@ -16,7 +16,8 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 - Breaking: `Agent::poll` takes a `Link` instead of a bool. Where you passed `false` because the link
   is down, pass `Link::Down`. Where only the send queue was full, pass `Link::Busy`: `Down` followed
   by `Up` clears the table. `poll` sees the link come up by itself, so `link_up` is needed only if
-  the link can go down and up between two polls.
+  the link can go down and up between two polls. If you call `link_up` each time the link comes up,
+  `Link::Busy` does what `false` did.
 - `Builder::shutdown` writes the frame a device sends before it stops.
 - Breaking: `Builder::finish` refuses a TLV that receivers would discard, with `InvalidTlv` or
   `BadLength`. `finish_without_checks` builds such a frame on purpose, for tests.

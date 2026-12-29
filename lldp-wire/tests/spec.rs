@@ -1321,6 +1321,13 @@ fn c9_2_7_7_2_the_builder_refuses_a_tlv_that_receivers_discard() {
         let len = b.tlv(kind, &[value]).finish_without_checks().unwrap();
         assert_eq!(&buf[33..33 + value.len()], value);
         assert!(len >= MIN_FRAME_LEN);
+        // also after `finish` has refused it, and to the same frame
+        let mut again = [0; 600];
+        let mut b = Builder::new(&mut again, SRC);
+        mandatory(&mut b);
+        assert_eq!(b.tlv(kind, &[value]).finish(), Err(error));
+        assert_eq!(b.finish_without_checks(), Ok(len));
+        assert_eq!(again, buf);
     }
     // a VLAN name of 33 octets
     let mut buf = [0; 600];
