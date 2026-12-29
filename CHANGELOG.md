@@ -18,6 +18,11 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
   by `Up` clears the table. `poll` sees the link come up by itself, so `link_up` is needed only if
   the link can go down and up between two polls. If you call `link_up` each time the link comes up,
   `Link::Busy` does what `false` did.
+- Breaking: `Config` has a new field, `mode`, to only send or only receive. `Received` has two new
+  variants, `NotReceiving` and `OwnFrame`.
+- `Agent::set_own_id` makes the agent ignore your own frames when a loop sends them back.
+  `MsapId` and `Neighbor::msap_id` compare a neighbour with your own IDs.
+- `Builder::management_ipv6` writes an IPv6 management address.
 - `Builder::shutdown` writes the frame a device sends before it stops.
 - Breaking: `Builder::finish` refuses a TLV that receivers would discard, with `InvalidTlv` or
   `BadLength`. `finish_without_checks` builds such a frame on purpose, for tests.

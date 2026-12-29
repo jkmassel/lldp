@@ -1,5 +1,5 @@
 //! A fixed-size summary of one received frame.
-use crate::{ChassisId, Error, Frame, OrgTlv, PortId, RawTlv, Tlv, kind, mdi_power};
+use crate::{ChassisId, Error, Frame, OrgTlv, PortId, Tlv, mdi_power};
 
 /// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,10 +91,9 @@ pub struct Neighbor {
     /// The sender says its port is the kind that supplies power (a PSE, IEEE 802.3 Power Via MDI).
     /// For whether PoE is supported and enabled on it, see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
     pub power_sourcing: bool,
-    /// A hash of the complete chassis ID and port ID (subtypes included). The text above is cut to
-    /// `ID_LEN`, but the standard identifies a neighbour by its whole chassis ID and port ID (the
-    /// "MSAP identifier", 9.2.7.7.1).
-    msap: u64,
+    /// The text above is cut to `ID_LEN`, but the standard identifies a neighbour by its whole
+    /// chassis ID and port ID.
+    msap: MsapId,
 }
 
 impl Neighbor {
@@ -142,7 +141,7 @@ impl Neighbor {
                     _ => Text::from(p.value.get(1..).unwrap_or_default()),
                 };
             }
-            n.msap = msap_hash(&c, &p);
+            n.msap = MsapId::hash([c.value], [p.value]);
         }
         // The name of the port's own VLAN, wherever in the frame the name and the ID come
         // (optional TLVs may be in any order).
@@ -170,6 +169,11 @@ impl Neighbor {
         Self::from_frame(&Frame::new(bytes)?)
     }
 
+    /// Which device and port this is, in a form that can be compared with your own.
+    pub fn msap_id(&self) -> MsapId {
+        self.msap
+    }
+
     /// Whether both are the same device and port. Use this to follow one neighbour when several
     /// are heard. It compares a 64-bit hash of the whole chassis and port IDs, and the text kept
     /// of each.
@@ -191,24 +195,45 @@ impl Neighbor {
     }
 }
 
-/// FNV-1a over both identifier TLVs' values (subtype octet first), with the chassis ID's length
-/// mixed in so the boundary between the two can't shift unnoticed.
-fn msap_hash(chassis: &RawTlv, port: &RawTlv) -> u64 {
-    debug_assert!(chassis.kind == kind::CHASSIS_ID && port.kind == kind::PORT_ID);
-    let mut h = 0xCBF2_9CE4_8422_2325u64;
-    let mut eat = |b: u8| {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01B3);
-    };
-    eat(chassis.value.len() as u8);
-    eat((chassis.value.len() >> 8) as u8);
-    for &b in chassis.value {
-        eat(b);
+/// Which port of which device: a 64-bit hash of a whole chassis ID and port ID, subtypes included
+/// (the standard's "MSAP identifier", 9.2.7.7.1). It is the same for the IDs you build a frame with
+/// and for the [`Neighbor`] read from that frame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct MsapId(u64);
+
+impl MsapId {
+    /// The identifier of the port that sends frames with these two IDs. An ID over 255 bytes is cut,
+    /// as [`Builder`](crate::Builder) does.
+    pub fn new(chassis: ChassisId, port: PortId) -> Self {
+        let (c_family, c) = chassis.parts();
+        let (p_family, p) = port.parts();
+        Self::hash(
+            [&[chassis.subtype().number()], c_family, cut(c)],
+            [&[port.subtype().number()], p_family, cut(p)],
+        )
     }
-    for &b in port.value {
-        eat(b);
+    /// FNV-1a over both identifier TLVs' values (subtype octet first), each in one or more pieces,
+    /// with the chassis ID's length mixed in so the boundary between the two can't shift unnoticed.
+    fn hash<const N: usize>(chassis: [&[u8]; N], port: [&[u8]; N]) -> Self {
+        let mut h = 0xCBF2_9CE4_8422_2325u64;
+        let mut eat = |b: u8| {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        };
+        let len: usize = chassis.iter().map(|piece| piece.len()).sum();
+        eat(len as u8);
+        eat((len >> 8) as u8);
+        for piece in chassis.iter().chain(&port) {
+            for &b in *piece {
+                eat(b);
+            }
+        }
+        MsapId(h)
     }
-    h
+}
+/// The part of an ID that fits in a frame.
+fn cut(id: &[u8]) -> &[u8] {
+    id.get(..255).unwrap_or(id)
 }
 
 /// `aa:bb:cc:dd:ee:ff`

@@ -90,7 +90,7 @@ pub use build::Builder;
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
 pub use codes::{AutoNeg, Capability, Supported, VlanId};
 pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
-pub use neighbor::{DESCRIPTION_LEN, ID_LEN, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
+pub use neighbor::{DESCRIPTION_LEN, ID_LEN, MsapId, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.

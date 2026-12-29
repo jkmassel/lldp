@@ -47,6 +47,10 @@
 //!   added each time the clock passes a whole second.
 //! - **Other destinations** (7.4 a)): the agent takes only frames sent to the nearest-bridge
 //!   address. It ignores and counts LLDP frames sent anywhere else.
+//! - **Only one direction** (9.2.5): with [`Config::mode`] the agent can only send or only
+//!   receive.
+//! - **Our own frames**: a loop in the network can send them back. The agent ignores them if you have
+//!   called [`Agent::set_own_id`].
 //! - **Counters**: [`Stats`] is modelled on the standard's MIB objects (`lldpV2Stats…`).
 //!
 //! # When a frame is due
@@ -64,9 +68,11 @@
 //!
 //! # Where it differs from the standard
 //!
-//! - **There is no `adminStatus`**: the agent always both sends and receives. To stop, send the
-//!   frame described above and stop polling. If you start again later, waiting for `reinitDelay`
-//!   first is up to you.
+//! - **`adminStatus` can't be `disabled`, or change while the agent runs.** [`Config::mode`] has the
+//!   other three values. To stop, send the frame described above and stop polling. If you start again
+//!   later, waiting for `reinitDelay` first is up to you.
+//! - **Our own frames are ignored** once [`Agent::set_own_id`] is called. This rule is the
+//!   crate's own.
 //! - **There is no `tooManyNeighborsTimer`** (9.2.5.21): a device that was not added because the
 //!   table was full is added the next time it is heard, if there is room by then.
 //! - **Neighbours are compared by a hash** of their whole chassis and port IDs: see
@@ -88,9 +94,24 @@
 struct Readme;
 
 pub use lldp_wire;
-use lldp_wire::Neighbor;
+use lldp_wire::{ChassisId, MsapId, Neighbor, PortId};
 
-/// The standard's timing variables (9.2.5), with their defaults as [`Config::DEFAULT`].
+/// Whether the agent sends, receives or does both (`adminStatus`, 9.2.5). The standard's fourth
+/// value, `disabled`, is not here: to stop, stop calling the agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Send and receive (`enabledRxTx`).
+    #[default]
+    SendAndReceive,
+    /// Only send (`enabledTxOnly`). [`Agent::receive`] ignores every frame, so the table stays empty
+    /// and there is no fast start.
+    SendOnly,
+    /// Only receive (`enabledRxOnly`). [`Agent::poll`] never returns `true`, but it still deletes old
+    /// entries, so keep calling it.
+    ReceiveOnly,
+}
+
+/// The standard's variables (9.2.5) that you can set, with their defaults as [`Config::DEFAULT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     /// `msgTxInterval`: seconds between frames (9.2.5.7).
@@ -103,6 +124,8 @@ pub struct Config {
     pub fast_count: u32,
     /// `txCreditMax`: the most frames that may go out in a burst (9.2.5.17).
     pub credit_max: u32,
+    /// `adminStatus`: whether to send, receive or both (9.2.5).
+    pub mode: Mode,
 }
 
 impl Config {
@@ -113,6 +136,7 @@ impl Config {
         fast_interval_s: lldp_wire::FAST_TX_INTERVAL_S,
         fast_count: lldp_wire::FAST_TX_COUNT,
         credit_max: lldp_wire::TX_CREDIT_MAX,
+        mode: Mode::SendAndReceive,
     };
     /// `txTTL` (9.2.5.22): the TTL to put in each frame sent, `msgTxInterval × msgTxHold + 1`
     /// seconds, at most 65535. 121 by default.
@@ -165,6 +189,10 @@ pub enum Link {
 pub enum Received {
     /// Not sent to the nearest-bridge group address (7.4 a)): ignored.
     NotForUs,
+    /// Ignored, and not counted: the agent only sends ([`Mode::SendOnly`]).
+    NotReceiving,
+    /// Our own frame, sent back to us: ignored. See [`Agent::set_own_id`].
+    OwnFrame,
     /// Refused by the standard's validation (9.2.7.7): the table is unchanged.
     Invalid(lldp_wire::Error),
     /// A new device, added to the table. A device heard before the link went down is new again when it
@@ -196,7 +224,7 @@ pub enum Received {
 pub struct Stats {
     /// Frames the caller was told to send.
     pub frames_out: u32,
-    /// Frames sent to the nearest-bridge address that passed validation.
+    /// Frames sent to the nearest-bridge address that passed validation, our own included.
     pub frames_in: u32,
     /// Frames refused by validation.
     pub frames_in_errors: u32,
@@ -226,6 +254,7 @@ pub struct Agent<const N: usize> {
     credit: u32,          // frames that may go out right now
     credit_s: u64,        // the second credit was last earned in
     down_ms: Option<u64>, // when a poll first said the link was down, if it hasn't come up since
+    own: Option<MsapId>,  // the chassis and port IDs in our own frames, if we were told
 }
 
 impl<const N: usize> Agent<N> {
@@ -250,6 +279,25 @@ impl<const N: usize> Agent<N> {
             credit: config.credit_max,
             credit_s: 0,
             down_ms: None,
+            own: None,
+        }
+    }
+
+    /// Tell the agent which chassis ID and port ID you put in your own frames. It then ignores a
+    /// frame with both of them, which is one of yours that a loop in the network or a loopback mode
+    /// has sent back. Without this, such a frame adds your own device to the table.
+    ///
+    /// Call this once before the first frame arrives, and again if either ID changes. A frame from
+    /// another port of the same device has another port ID, so it is still a neighbour.
+    pub fn set_own_id(&mut self, chassis: ChassisId, port: PortId) {
+        let own = MsapId::new(chassis, port);
+        self.own = Some(own);
+        while let Some(at) = self
+            .table
+            .iter()
+            .position(|e| e.is_some_and(|e| e.neighbor.msap_id() == own))
+        {
+            self.remove(at);
         }
     }
 
@@ -322,6 +370,9 @@ impl<const N: usize> Agent<N> {
     /// Pass only frames of type 0x88CC. Any other is reported as [`Received::Invalid`] and counted
     /// in [`Stats::frames_in_errors`].
     pub fn receive(&mut self, frame: &[u8], now_ms: u64) -> Received {
+        if self.config.mode == Mode::SendOnly {
+            return Received::NotReceiving;
+        }
         let new = match lldp_wire::Frame::new(frame) {
             Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame(&f),
             Ok(_) => {
@@ -338,6 +389,9 @@ impl<const N: usize> Agent<N> {
             }
         };
         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
+        if self.own == Some(new.msap_id()) {
+            return Received::OwnFrame;
+        }
         let expires_ms = now_ms.saturating_add(u64::from(new.ttl) * 1000);
         let mut at = self
             .table
@@ -415,9 +469,10 @@ impl<const N: usize> Agent<N> {
     /// Delete the entries whose time to live has run out, and return whether to send a frame now.
     /// If this returns `true`, send one: the agent has already counted it as sent.
     ///
-    /// This returns `true` only for [`Link::Up`]. Otherwise a frame that is due stays due. When the
-    /// link comes up after [`Link::Down`], the devices heard before it went down are deleted, the
-    /// transmit credit is restored, and a frame is due at once.
+    /// This returns `true` only for [`Link::Up`], and never in [`Mode::ReceiveOnly`]. Otherwise a
+    /// frame that is due stays due. When the link comes up after [`Link::Down`], the devices heard
+    /// before it went down are deleted, the transmit credit is restored, and a frame is due at
+    /// once.
     pub fn poll(&mut self, now_ms: u64, link: Link) -> bool {
         if link == Link::Down {
             if self.down_ms.is_none() {
@@ -457,7 +512,8 @@ impl<const N: usize> Agent<N> {
             || self
                 .sent_ms
                 .is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
-        if !(due && link == Link::Up && self.credit > 0) {
+        let may_send = link == Link::Up && self.config.mode != Mode::ReceiveOnly;
+        if !(due && may_send && self.credit > 0) {
             return false;
         }
         self.credit -= 1;

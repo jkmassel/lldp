@@ -202,6 +202,12 @@ impl<'a> Builder<'a> {
     pub fn management_ipv4(&mut self, ip: [u8; 4], if_index: u32) -> &mut Self {
         self.management(AddressFamily::Ipv4, &ip, if_index)
     }
+    /// An IPv6 management address. For `if_index`, see
+    /// [`management_ipv4`](Builder::management_ipv4). To give several addresses, call these methods
+    /// once for each.
+    pub fn management_ipv6(&mut self, ip: [u8; 16], if_index: u32) -> &mut Self {
+        self.management(AddressFamily::Ipv6, &ip, if_index)
+    }
     /// The MAC address as the management address ("all 802"). The standard says to send this while
     /// the device has no other address (8.5.9.4). For `if_index`, see
     /// [`management_ipv4`](Builder::management_ipv4).

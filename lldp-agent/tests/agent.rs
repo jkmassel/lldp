@@ -1,6 +1,7 @@
 //! Tests of the agent, one rule at a time. Frames are built byte by byte, and each test sets the
 //! clock itself. A test's name starts with its clause, if there is one (`c9_1_5` is clause 9.1.5).
-use lldp_agent::{Agent, Config, Link, Received};
+use lldp_agent::lldp_wire::{ChassisId, PortId};
+use lldp_agent::{Agent, Config, Link, Mode, Received, Stats};
 
 const GROUP: [u8; 6] = lldp_agent::lldp_wire::NEAREST_BRIDGE;
 const SWITCH: [u8; 6] = [0x54, 0x07, 0x7D, 0xC0, 0xDE, 0x9D];
@@ -405,7 +406,7 @@ fn c9_1_1_c_a_local_change_sends_a_frame_at_once() {
 #[test]
 fn an_agent_fits_in_a_static_and_a_large_one_costs_its_table_and_nothing_more() {
     static _A: Agent<8> = Agent::new(Config::DEFAULT);
-    assert!(core::mem::size_of::<Agent<8>>() < 8 * core::mem::size_of::<lldp_agent::Entry>() + 128);
+    assert!(core::mem::size_of::<Agent<8>>() < 8 * core::mem::size_of::<lldp_agent::Entry>() + 160);
 }
 
 #[test]
@@ -586,4 +587,77 @@ fn c9_2_5_18_there_is_no_fast_start_for_a_device_that_is_gone_when_the_link_come
     assert_eq!(a.receive(&switch(b"0/34", None), 1000), Received::Inserted);
     assert_eq!(sends(&mut a, 5000, 20_000), [5000]);
     assert!(a.is_empty());
+}
+
+fn with_mode(mode: Mode) -> Small {
+    Agent::new(Config {
+        mode,
+        ..Config::DEFAULT
+    })
+}
+
+#[test]
+fn c9_2_5_an_agent_that_only_sends_ignores_every_frame() {
+    let mut a = with_mode(Mode::SendOnly);
+    let stops = frame(GROUP, SWITCH, b"0/34", 0, b"LAB-SWITCH", None);
+    for f in [&switch(b"0/34", None), &stops, &vec![0; 5]] {
+        assert_eq!(a.receive(f, 0), Received::NotReceiving);
+    }
+    assert!(a.is_empty());
+    assert_eq!(*a.stats(), Stats::default());
+    // no fast start, and the usual interval
+    assert_eq!(sends(&mut a, 0, 61_000), [0, 30_000, 60_000]);
+    a.local_changed();
+    assert_eq!(sends(&mut a, 61_000, 1000), [61_000]);
+}
+
+#[test]
+fn c9_2_5_an_agent_that_only_receives_never_sends() {
+    let mut a = with_mode(Mode::ReceiveOnly);
+    assert_eq!(a.receive(&switch(b"0/34", None), 0), Received::Inserted);
+    a.local_changed();
+    assert!(sends(&mut a, 0, 119_000).is_empty());
+    a.poll(119_000, Link::Down);
+    assert_eq!(a.len(), 1);
+    // its table still ages, and is still cleared when the link comes up
+    assert!(!a.poll(120_000, Link::Down));
+    assert_eq!((a.len(), a.stats().ageouts), (0, 1));
+    a.receive(&switch(b"0/34", None), 120_000);
+    assert!(!a.poll(121_000, Link::Up));
+    assert_eq!((a.len(), a.stats().frames_out), (1, 0));
+    a.poll(122_000, Link::Down);
+    assert!(!a.poll(123_000, Link::Up));
+    assert!(a.is_empty());
+}
+
+#[test]
+fn our_own_frames_are_ignored() {
+    let mut a = agent();
+    // without our IDs, the agent can't tell
+    assert_eq!(a.receive(&switch(b"0/1", None), 0), Received::Inserted);
+    a.receive(&switch(b"0/2", None), 0);
+    // once it has them, the entry goes, and another port of the same device stays
+    a.set_own_id(ChassisId::Mac(SWITCH), PortId::InterfaceName(b"0/1"));
+    assert_eq!(ports(&a), ["0/2"]);
+    assert_eq!(a.receive(&switch(b"0/1", None), 1), Received::OwnFrame);
+    let stops = frame(GROUP, SWITCH, b"0/1", 0, b"LAB-SWITCH", None);
+    assert_eq!(a.receive(&stops, 1), Received::OwnFrame);
+    assert_eq!(a.receive(&switch(b"0/2", None), 1), Received::Refreshed);
+    // the same port ID from another device is a neighbour
+    assert_eq!(a.receive(&other(b"0/1"), 1), Received::Inserted);
+    assert_eq!((a.stats().inserts, a.stats().frames_in), (3, 6));
+    // the link coming up doesn't make it forget, and a new ID replaces the old one
+    a.link_up();
+    assert_eq!(a.receive(&switch(b"0/1", None), 2), Received::OwnFrame);
+    a.set_own_id(ChassisId::Mac(SWITCH), PortId::InterfaceName(b"0/2"));
+    assert_eq!(a.receive(&switch(b"0/1", None), 3), Received::Inserted);
+}
+
+#[test]
+fn our_own_frames_cause_no_fast_start() {
+    let mut a = agent();
+    a.set_own_id(ChassisId::Mac(SWITCH), PortId::InterfaceName(b"0/1"));
+    assert!(a.poll(0, Link::Up));
+    a.receive(&switch(b"0/1", None), 1);
+    assert_eq!(sends(&mut a, 10, 30_000), [30_000]);
 }

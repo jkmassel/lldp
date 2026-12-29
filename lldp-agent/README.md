@@ -59,8 +59,13 @@ fn on_stop(send: impl FnOnce(&[u8])) {
 
 // room for 8 neighbours; `new` is const, so this can be a static
 let mut agent: Agent<8> = Agent::new(Config::DEFAULT);
+agent.set_own_id(ChassisId::Mac(MAC), PortId::Mac(MAC)); // the IDs `on_tick` sends
 let mut sent = Vec::new();
 on_tick(&mut agent, 0, Link::Up, |frame| sent = frame.to_vec());
+
+// a loop in the network sends it back: it is not a neighbour
+on_frame(&mut agent, &sent, 0);
+assert!(agent.is_empty());
 
 // the device at the other end hears it, and then hears it stop
 let mut other: Agent<8> = Agent::new(Config::DEFAULT);
@@ -85,8 +90,11 @@ smoltcp drops LLDP frames, and the example shows how to pass them to the agent f
   your own information changed. When a new neighbour appears, four are due, one second apart. At
   most five frames can go out in a burst; after that, one more each second.
 - **The link**: when it comes up again, the agent forgets the neighbours it heard before it went
-  down, and a frame is due at once. It learns this from what you pass to `poll`. If the link can go down and come up
-  between two polls, call `link_up` as well.
+  down, and a frame is due at once. It learns this from what you pass to `poll`. If the link can go
+  down and come up between two polls, call `link_up` as well.
+- **One direction**: set `mode` in `Config` to only send or only receive.
+- **Your own frames**: a loop in the network can send them back to you. Call `set_own_id` with your
+  chassis ID and port ID, and the agent ignores them.
 - **Results**: `receive` returns what each frame did, and `stats` returns counters.
 
 An `Agent<N>` keeps its `N` neighbours in a fixed array, at about 360 bytes each.
@@ -94,7 +102,6 @@ An `Agent<N>` keeps its `N` neighbours in a fixed array, at about 360 bytes each
 ## What it doesn't do
 
 - It handles one port. Use one `Agent` for each port.
-- It always both sends and receives. You can't turn off only one (the standard's `adminStatus`).
 - It has no SNMP MIB and doesn't work with IEEE 802.1X.
 
 The crate documentation explains each of these with the clause of the standard, and lists where the

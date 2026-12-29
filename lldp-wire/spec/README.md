@@ -55,7 +55,7 @@ or PoE state whenever a later edition added a field.
 | 8.5.8, Table 8-4 | Capability bits, TLV layout, Station Only alone | `c8_5_8_1_…` |
 | 9.2.7.7.2 c) | A TLV in error does not discard the LLDPDU | `c9_2_7_7_2_c_…` |
 | 9.2.7.7.2 b), e) | Short TLVs are not decoded; a truncated mandatory TLV invalidates the frame | `c9_2_7_7_2_b_…is_not_decoded`, `c9_2_7_7_2_e_a_mandatory_…` |
-| 8.5.9, Figure 8-11 | Management address fields and bounds (9 to 167 octets; an address outside 1 to 31 octets discards the LLDPDU); the builder's IPv4 form; a MAC address as family 6 | `c8_5_9_management_…`, `c8_5_9_the_builder_…` |
+| 8.5.9, Figure 8-11 | Management address fields and bounds (9 to 167 octets; an address outside 1 to 31 octets discards the LLDPDU); the builder's IPv4 and IPv6 forms; a MAC address as family 6 | `c8_5_9_management_…`, `c8_5_9_the_builder_…` |
 | 8.6.1, Figure 8-12 | Organizationally specific TLV layout, 507-octet limit | `c8_6_1_…` |
 | 9.2.7.7.1 f), g) | Reserved types and unknown OUIs are assumed valid and handed back whole | `c9_2_7_7_1_f_g_…` |
 | 9.2.5.22, Figure 9-1 | txTTL = min(65535, msgTxInterval × msgTxHold + 1): 121 s by default | `c9_2_5_22_…` |
@@ -67,7 +67,7 @@ or PoE state whenever a later edition added a field.
 | 8.5.9.9 f) | A Management Address TLV of the wrong length is ignored and processing of the LLDPDU ends | `c8_5_9_9_f_…` |
 | 8.5.8.3 | Enabled capabilities not among system capabilities: the TLV is in error and discarded; the builder can't write one with `capabilities` | `c8_5_8_3_…` (two tests) |
 | 9.2.7.7.2 c), d); 8.5.9.9 f) | The builder refuses a TLV that receivers discard | `c9_2_7_7_2_the_builder_…` |
-| 9.2.7.7.1 a) 3), b) 3) | The neighbour is identified by its whole chassis ID and port ID | `c9_2_7_7_1_the_msap_identifier_…` |
+| 9.2.7.7.1 a) 3), b) 3) | The neighbour is identified by its whole chassis ID and port ID; `MsapId::new` agrees with the frame | `c9_2_7_7_1_the_msap_identifier_…`, `c9_2_7_7_1_an_msap_id_…` |
 | 8.2 b) | A VLAN name is matched to the Port VLAN ID whichever comes first | `c8_2_b_a_vlan_name_…` |
 | 8.2 | An LLDPDU over 1500 octets is not built | `c8_2_an_lldpdu_over_1500_…` |
 | 8.5.2.4, 8.5.3.4, 8.5.4.2, 8.5.6.3, 8.5.7.3, 8.5.8.3, 8.5.9.9 d) | One each of Chassis ID, Port ID, TTL, System Name, System Description and System Capabilities; no management address twice | `c8_5_tlvs_an_lldpdu_may_hold_only_once_…` |
@@ -104,8 +104,12 @@ management address (8.5.9.4).
 | 8.5.4 b) | A TTL of zero deletes the neighbour | As required |
 | 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required, except that a device heard on the new link before the agent is told the link is up is kept |
 | 9.1.4 | Too many neighbours: the choice of what to discard is the implementation's | `Agent<N>` keeps `N`. When the table is full, a new device is not added, only counted |
-| 9.2.5 | `adminStatus`, `reinitDelay` | Not implemented: the agent always sends and receives. To stop, the caller sends the frame that `Builder::shutdown` writes and stops polling |
+| 9.2.5 | `adminStatus`: send, receive or both | `Config::mode`, set when the agent is made. A sending agent ignores every frame; a receiving one never sends, and its table still ages |
+| 9.2.5 | `adminStatus` = `disabled`, `reinitDelay` | Not implemented. To stop, the caller sends the frame that `Builder::shutdown` writes and stops polling |
 | 9.2.5.21 | `tooManyNeighborsTimer` | Not implemented: a device that was not added because the table was full is added the next time it is heard, if there is room by then |
+
+One rule is the agent's own: it ignores its own frames when they come back to it, once the caller has
+given its IDs to `Agent::set_own_id`.
 
 To compare neighbours, `lldp-wire` has two functions that the standard doesn't define:
 

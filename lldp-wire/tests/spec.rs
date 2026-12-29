@@ -1602,7 +1602,7 @@ fn a_management_address_of_0_0_0_0_is_passed_over() {
 }
 
 #[test]
-fn c8_5_9_the_builder_writes_an_ipv4_management_address_with_an_ifindex_and_no_oid() {
+fn c8_5_9_the_builder_writes_an_ip_management_address_with_an_ifindex_and_no_oid() {
     let f = built(|b| {
         mandatory(b);
         b.management_ipv4([192, 0, 2, 10], 3);
@@ -1614,6 +1614,16 @@ fn c8_5_9_the_builder_writes_an_ipv4_management_address_with_an_ifindex_and_no_o
         &f[31..45],
         &[0x10, 12, 5, 1, 192, 0, 2, 10, 2, 0, 0, 0, 3, 0]
     );
+    // IPv6: length 24, string length 17, subtype 2
+    let ip = [0x20, 1, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10];
+    let f = built(|b| {
+        mandatory(b);
+        b.management_ipv6(ip, 3);
+    })
+    .unwrap();
+    assert_eq!(&f[31..35], &[0x10, 24, 17, 2]);
+    assert_eq!(&f[35..51], &ip);
+    assert_eq!(&f[51..57], &[2, 0, 0, 0, 3, 0]);
     // 8.5.9.4 b): with no other address, the MAC address should be sent, as family 6 (all802)
     let f = built(|b| {
         mandatory(b);
@@ -2237,4 +2247,38 @@ fn octets_beyond_the_fields_a_receiver_knows_are_ignored_in_organizationally_spe
         ),
         ("sw", Some(21), "av", Some(1518))
     );
+}
+
+#[test]
+fn c9_2_7_7_1_an_msap_id_is_the_same_from_the_ids_and_from_the_frame() {
+    let long = [b'x'; 300];
+    let chassis = [
+        ChassisId::Mac(SRC),
+        ChassisId::Local(&SRC),
+        ChassisId::Local(b"a"),
+        ChassisId::Local(b"ab"),
+        ChassisId::Local(&long),
+        ChassisId::Ipv4([192, 0, 2, 1]),
+        ChassisId::Ipv6([1; 16]),
+    ];
+    let port = [
+        PortId::Mac(SRC),
+        PortId::InterfaceName(b"eth0"),
+        PortId::Local(b"eth0"),
+        PortId::Local(&long),
+        PortId::Ipv4([192, 0, 2, 1]),
+        PortId::Ipv6([1; 16]),
+    ];
+    let mut seen = std::collections::HashSet::new();
+    for c in chassis {
+        for p in port {
+            let f = built(|b| {
+                b.chassis_id(c).port_id(p).ttl(120);
+            })
+            .unwrap();
+            let id = MsapId::new(c, p);
+            assert_eq!(Neighbor::parse(&f).unwrap().msap_id(), id, "{c:?} {p:?}");
+            assert!(seen.insert(id), "{c:?} {p:?}");
+        }
+    }
 }
