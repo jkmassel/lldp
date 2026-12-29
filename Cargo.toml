@@ -17,6 +17,7 @@ lldp-wire = { path = "lldp-wire", version = "0.1.0" }
 missing_docs = "warn"
 
 [workspace.lints.clippy]
+missing_errors_doc = "warn"
 new_without_default = "allow"   # an `Agent` is made in a `static`; a `Default` would build it on the stack
 large_enum_variant = "allow"
 type_complexity = "allow"

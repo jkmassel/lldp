@@ -171,9 +171,15 @@ fn be32(b: &[u8], at: usize) -> u32 {
 }
 
 impl<'a> RawTlv<'a> {
-    /// The typed view, or why there isn't one: `BadTlv` (too short for its fields),
-    /// `InvalidTlv` (in error, or longer than its format allows) or `BadLength` (a Management
-    /// Address TLV with octets left over). See [`Error`] for what each means for the frame.
+    /// The typed view.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`] for what each means for the rest of the frame.
+    ///
+    /// - [`Error::BadTlv`]: too short for its fields.
+    /// - [`Error::InvalidTlv`]: in error, or longer than its format allows.
+    /// - [`Error::BadLength`]: a Management Address TLV with octets left over.
     pub fn decode(&self) -> Result<Tlv<'a>, Error> {
         let v = self.value;
         let bad = Err(Error::BadTlv(self.kind));

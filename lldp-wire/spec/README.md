@@ -103,6 +103,7 @@ rule by rule in its `tests/agent.rs`. What goes into your own frame (constant ch
 | 8.5.4 b) | A TTL of zero deletes the neighbour | As required |
 | 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required |
 | 9.1.4 | Too many neighbours: the choice of what to discard is the implementation's | `Agent<N>` keeps `N`; a device heard with all of them current is not taken in, and is counted |
+| 9.2.5 | `adminStatus`, `reinitDelay` | Not kept: the agent always sends and receives. To stop, the caller sends a frame with a TTL of zero and stops polling |
 | 9.2.5.21 | `tooManyNeighborsTimer` | Not kept: a device dropped for want of room is taken in as soon as there is room |
 
 Two things the crate does that the standard doesn't speak to:

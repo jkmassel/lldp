@@ -4,7 +4,11 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 
 ## Unreleased
 
-- Examples for both crates, and one of `lldp-agent` beside smoltcp. The crates are unchanged.
+- Examples for both crates, and one of `lldp-agent` beside smoltcp.
+- Documentation: the errors of each function that can fail, the wire format, when a frame is due,
+  and where the crates depart from the standard.
+
+The code is unchanged.
 
 ## 0.1.0 (2026-12-29)
 

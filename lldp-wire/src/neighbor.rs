@@ -81,8 +81,8 @@ pub struct Neighbor {
     pub port_vlan: u16,
     /// That VLAN's name, if the sender lists it.
     pub port_vlan_name: Text<VLAN_NAME_LEN>,
-    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none (AV-over-IP
-    /// encoders have been seen to send a literal 0).
+    /// The sender's maximum frame size (IEEE 802.3), as sent; 0 if it sent none (or sent a
+    /// literal 0, as some AV-over-IP encoders do).
     pub max_frame_size: u16,
     /// The sender says it can source power on this port (IEEE 802.3 Power via MDI, PSE).
     pub power_sourcing: bool,
@@ -93,9 +93,13 @@ pub struct Neighbor {
 }
 
 impl Neighbor {
-    /// Digest a frame. Fails where [`Frame::validate`] does. Optional TLVs the standard says
-    /// to discard (in error, over-long, or cut off by the end of the frame) are left out, and
-    /// so is everything after a time-to-live of zero.
+    /// Digest a frame. Optional TLVs the standard says to discard (in error, over-long, or cut
+    /// off by the end of the frame) are left out, and so is everything after a time-to-live of
+    /// zero.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Frame::validate`].
     pub fn from_frame(frame: &Frame) -> Result<Neighbor, Error> {
         let mut n = Neighbor::default();
         // The identity comes from the first two TLVs, which validation has vouched for.
@@ -155,6 +159,10 @@ impl Neighbor {
         Ok(n)
     }
     /// Digest a raw Ethernet frame.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Frame::new`] and [`Frame::validate`].
     pub fn parse(bytes: &[u8]) -> Result<Neighbor, Error> {
         Self::from_frame(&Frame::new(bytes)?)
     }

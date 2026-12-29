@@ -31,6 +31,31 @@
 //!   address are taken in. Others with LLDP's type are passed over and counted.
 //! - **Counters**: [`Stats`], after the standard's MIB objects (`lldpV2Stats…`).
 //!
+//! # When a frame is due
+//!
+//! ```text
+//! link_up()          ─┐
+//! local_changed()    ─┼─> at the next poll ──────────┐
+//! a new neighbour    ─┘   (and 3 more, 1 s apart,    │
+//!                          for a new neighbour)      ├─> link up and credit left? ─> poll() = true
+//! 30 s since the last ───────────────────────────────┘   (credit: 5 at most, 1 more each second)
+//! ```
+//!
+//! With no credit left, or the link down, the frame stays due and goes at the first poll that can.
+//!
+//! # Where it departs from the standard
+//!
+//! - **There is no `adminStatus`**: the agent always both sends and receives. To stop, send a
+//!   frame with a time-to-live of 0 ([`Builder::ttl`](lldp_wire::Builder::ttl)) and stop polling;
+//!   `reinitDelay`, the wait before starting again, is then yours to keep.
+//! - **There is no `tooManyNeighborsTimer`** (9.2.5.21): a device dropped for want of room is
+//!   taken in as soon as there is room.
+//! - **Neighbours are told apart by a hash** of their whole chassis and port IDs: see
+//!   [`Neighbor::same_port`].
+//! - **One agent is one port, at the nearest-bridge address.** The standard's other two group
+//!   addresses have agents of their own, which this crate doesn't do.
+//! - Clauses 10 and 11 (management objects, SNMP) and Clause 6 (IEEE 802.1X) are left out.
+//!
 //! The agent is sized by its type, `Agent<N>` holding up to `N` neighbours, so it can live in a
 //! `static` and costs the same at its busiest as at rest.
 #![cfg_attr(not(test), no_std)]

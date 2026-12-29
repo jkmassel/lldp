@@ -71,7 +71,8 @@ was not checked.
 
 ## Contributing
 
-Issues and pull requests are welcome. CI runs the tests, `cargo fmt --check` and `cargo clippy`.
+Issues and pull requests are welcome. Comments say what is true and why, not how it came about:
+that goes in the commit message. CI runs the tests, `cargo fmt --check` and `cargo clippy`.
 Please don't attach a capture of a network that isn't yours to share: LLDP frames carry device
 names, addresses and often serial numbers. Report security problems as [SECURITY.md](SECURITY.md)
 says.

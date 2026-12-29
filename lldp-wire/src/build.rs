@@ -176,7 +176,10 @@ impl<'a> Builder<'a> {
         self.org(oui::IEEE_8023, dot3::MAX_FRAME_SIZE, &bytes.to_be_bytes())
     }
 
-    /// Close the frame; returns its length. Errors:
+    /// Close the frame; returns its length.
+    ///
+    /// # Errors
+    ///
     /// - `NoSpace`: something didn't fit the buffer, or the TLVs exceed 1500 octets;
     /// - `MissingMandatory`: the first three TLVs aren't Chassis ID, Port ID, Time To Live;
     /// - `Duplicate`: a TLV that may appear only once was added twice (the mandatory three,

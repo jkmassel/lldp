@@ -86,6 +86,8 @@ costs the same at its busiest as at rest. Time is milliseconds as a `u64`, from 
 - Clauses 10 and 11 (the management objects and the SNMP MIB), and 6 (802.1X).
 - More than one port, or the other group addresses' agents: one `Agent` is one port's
   nearest-bridge agent. Run one for each.
+- `adminStatus`: the agent always sends and receives. To stop, send a frame with a TTL of 0 and
+  stop polling.
 - `tooManyNeighborsTimer` (9.2.5.21): a device dropped for want of room is taken in as soon as
   there is room.
 

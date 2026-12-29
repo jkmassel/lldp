@@ -8,13 +8,32 @@
 //! What is accepted, refused and sent follows IEEE Std 802.1AB-2016; `tests/spec.rs` has a test
 //! per rule, named by clause.
 //!
-//! The wire format: an Ethernet frame with type 0x88CC, normally sent to 01:80:C2:00:00:0E,
-//! whose payload is a list of TLVs. Each has a 16-bit header (7-bit type, 9-bit length) and a
-//! value. The first three must be Chassis ID, Port ID and Time To Live, and an End TLV (type 0,
-//! length 0) closes the list. Type 127 is "organisationally specific": a 3-byte OUI and a
-//! subtype select the meaning (IEEE 802.1 for VLANs, IEEE 802.3 for the link, and so on).
-//! Bridges don't forward these frames, so a received one describes the device at the other end
-//! of the cable.
+//! # The wire format
+//!
+//! ```text
+//! byte 0            6         12       14
+//!      +------------+---------+--------+------------+---------+--------------+- - -+-----+
+//!      | to         | from    | type   | Chassis ID | Port ID | Time To Live | ... | End |
+//!      | 01:80:C2:  | sender's| 0x88CC | TLV        | TLV     | TLV          | TLVs| TLV |
+//!      | 00:00:0E   | MAC     |        |            |         |              |     |     |
+//!      +------------+---------+--------+------------+---------+--------------+- - -+-----+
+//!                                       these three first, in this order      any order
+//!
+//! a TLV:                       +----------------+------------------+--------------------+
+//!                              | type (7 bits)  | length (9 bits)  | value (0-511 bytes)|
+//!                              +----------------+------------------+--------------------+
+//!
+//! the value of one of type 127, "organisationally specific":
+//!                              +----------------+------------------+--------------------+
+//!                              | OUI (3 bytes)  | subtype (1 byte) | data               |
+//!                              +----------------+------------------+--------------------+
+//! ```
+//!
+//! The OUI and the subtype select the meaning: IEEE 802.1 for VLANs, IEEE 802.3 for the link, and
+//! so on. Bridges don't forward these frames, so a received one describes the device at the other
+//! end of the cable. (An unmanaged switch may not know that, and pass them on.)
+//!
+//! # Levels
 //!
 //! Three levels, use whichever fits:
 //! - [`Frame`] and [`Frame::tlvs`]: walk the raw TLVs of a received frame.
@@ -23,6 +42,22 @@
 //!   VLAN), for firmware that just wants the answer.
 //!
 //! And [`Builder`] to write a frame into a buffer.
+//!
+//! # Where it departs from the standard
+//!
+//! - **An IEEE 802.1 or 802.3 TLV longer than its fields is read, not discarded.** Read strictly,
+//!   802.1AB-2016 9.2.7.7.2 d) discards it. But those TLVs are extended by lengthening them, so
+//!   that would lose a neighbour's VLAN or PoE state the day a new edition appends a field. The
+//!   basic TLVs, whose lengths 802.1AB itself fixes, follow d).
+//! - **Link Aggregation is decoded with the deprecated IEEE 802.3 layout** under either OUI. IEEE
+//!   Std 802.1AX, which now defines it, was not checked.
+//! - **[`Neighbor::same_port`] compares a 64-bit hash** of the whole chassis and port IDs, along
+//!   with the start of each. Two different ports could in principle compare equal.
+//!
+//! [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
+//! every rule, the test for it, and what was not checked.
+//!
+//! # Example
 //!
 //! ```
 //! use lldp_wire::{Builder, Frame, Neighbor};
@@ -126,6 +161,10 @@ pub struct Frame<'a> {
 
 impl<'a> Frame<'a> {
     /// `bytes` is the whole Ethernet frame without its checksum. Trailing padding is fine.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotLldp`], if it is shorter than an Ethernet header or of another type.
     pub fn new(bytes: &'a [u8]) -> Result<Self, Error> {
         if bytes.len() < HEADER_LEN || bytes.get(12..14) != Some(&ETHERTYPE[..]) {
             return Err(Error::NotLldp);
@@ -167,11 +206,16 @@ impl<'a> Frame<'a> {
     /// The standard's validity rules for a received frame (IEEE 802.1AB-2016, 9.2.7.7).
     /// Returns the time-to-live.
     ///
-    /// The frame is refused if the first three TLVs aren't Chassis ID (1 to 255 octets of ID),
-    /// Port ID (likewise) and Time To Live, each complete; if any of those three appears a
-    /// second time; or if a TLV this crate knows is too short for its fields. A time-to-live
-    /// of zero ends validation there: a shutdown is honoured whatever follows it. An optional
-    /// TLV that runs past the end of the frame just ends the list.
+    /// A time-to-live of zero ends validation there: a shutdown is honoured whatever follows it.
+    /// An optional TLV that runs past the end of the frame just ends the list.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::MissingMandatory`]: the first three TLVs aren't Chassis ID (1 to 255 octets of
+    ///   ID), Port ID (likewise) and Time To Live.
+    /// - [`Error::Truncated`]: one of those three runs past the end of the frame.
+    /// - [`Error::Duplicate`]: one of those three appears a second time.
+    /// - [`Error::BadTlv`]: a TLV this crate knows is too short for its fields.
     pub fn validate(&self) -> Result<u16, Error> {
         self.walk(|_| {})
     }
