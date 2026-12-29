@@ -149,10 +149,16 @@ fn every_real_neighbour_survives_a_rebuild() {
             b.tlv(t.kind, &[t.value]);
         }
         // The builder holds frames to the rules for sending, which are stricter than those for
-        // receiving: some frames in the corpus repeat a TLV or pile TLVs onto a shutdown.
+        // receiving: some frames in the corpus repeat a TLV, hold one that receivers discard, or add
+        // TLVs to a shutdown.
         let len = match b.finish() {
             Ok(len) => len,
-            Err(lldp_wire::Error::Duplicate(_) | lldp_wire::Error::ShutdownNotEmpty) => {
+            Err(
+                lldp_wire::Error::Duplicate(_)
+                | lldp_wire::Error::InvalidTlv(_)
+                | lldp_wire::Error::BadLength(_)
+                | lldp_wire::Error::ShutdownNotEmpty,
+            ) => {
                 unsendable += 1;
                 continue;
             }

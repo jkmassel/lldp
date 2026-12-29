@@ -285,7 +285,61 @@ pub mod dot3 {
     pub const MAX_FRAME_SIZE: u8 = 4;
 }
 
-/// System capability bits (Capabilities TLV).
+/// Something a device can do (Table 8-4), for [`Builder::capabilities`](crate::Builder::capabilities).
+///
+/// "Station only" is not here, because it can't be combined with the others: use
+/// [`Builder::station_only`](crate::Builder::station_only).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Capability {
+    /// Something not listed here.
+    Other,
+    /// Repeater.
+    Repeater,
+    /// Bridge (a switch).
+    Bridge,
+    /// Wireless access point.
+    WlanAp,
+    /// Router.
+    Router,
+    /// Telephone.
+    Telephone,
+    /// DOCSIS cable device.
+    Docsis,
+    /// C-VLAN component of a bridge.
+    CVlan,
+    /// S-VLAN component of a bridge.
+    SVlan,
+    /// Two-port MAC relay.
+    Tpmr,
+}
+impl Capability {
+    /// Its bit in a received frame, from [`capability`].
+    pub fn bit(self) -> u16 {
+        match self {
+            Self::Other => capability::OTHER,
+            Self::Repeater => capability::REPEATER,
+            Self::Bridge => capability::BRIDGE,
+            Self::WlanAp => capability::WLAN_AP,
+            Self::Router => capability::ROUTER,
+            Self::Telephone => capability::TELEPHONE,
+            Self::Docsis => capability::DOCSIS,
+            Self::CVlan => capability::C_VLAN,
+            Self::SVlan => capability::S_VLAN,
+            Self::Tpmr => capability::TPMR,
+        }
+    }
+}
+
+/// A capability the device has, and whether it is turned on.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Supported {
+    /// The device can do this, and it is on.
+    Enabled(Capability),
+    /// The device can do this, but it is off.
+    Disabled(Capability),
+}
+
+/// System capability bits in a received Capabilities TLV.
 pub mod capability {
     /// Something not listed here.
     pub const OTHER: u16 = 0x0001;

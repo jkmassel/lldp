@@ -88,6 +88,7 @@ mod tlv;
 
 pub use build::Builder;
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
+pub use codes::{Capability, Supported};
 pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
 pub use neighbor::{DESCRIPTION_LEN, ID_LEN, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
@@ -137,7 +138,7 @@ pub enum Error {
     BadTlv(u8),
     /// A TLV contradicts itself or is longer than its format allows. Examples are an enabled
     /// capability that the system doesn't have, and text over 255 octets. On receipt only this TLV
-    /// is discarded (9.2.7.7.2 c, d).
+    /// is discarded (9.2.7.7.2 c, d). [`Builder::finish`] refuses to build one.
     InvalidTlv(u8),
     /// A Management Address TLV with octets left over after its fields. On receipt it is
     /// ignored and nothing after it is processed (8.5.9.9 f).

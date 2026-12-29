@@ -355,6 +355,19 @@ impl<'a> Org<'a> {
         }
     }
 
+    /// Whether the standard calls this TLV in error, so that a receiver discards it (802.1Q-2022
+    /// D.2.2.3 and Figure D-3). One that is too short is not counted here: see
+    /// [`Org::is_too_short`].
+    pub(crate) fn is_in_error(&self) -> bool {
+        self.oui == oui::IEEE_8021
+            && matches!(
+                self.subtype,
+                dot1::PORT_AND_PROTOCOL_VLAN_ID | dot1::VLAN_NAME
+            )
+            && !self.is_too_short()
+            && self.decode() == OrgTlv::Other
+    }
+
     /// Is this one of the TLVs this crate knows, but too short to hold its fields? A received
     /// frame carrying one is invalid as a whole (9.2.7.7.2 b).
     pub fn is_too_short(&self) -> bool {

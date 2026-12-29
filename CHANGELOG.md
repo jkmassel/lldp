@@ -11,7 +11,11 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
 - Tests: captures from Wireshark and Zeek, and more of tcpdump's. CI compares the parser with
   tcpdump and exchanges frames with lldpd.
 
-The code is unchanged.
+- Breaking: `Builder::capabilities` takes a list of `Supported::Enabled(…)` and
+  `Supported::Disabled(…)` instead of two numbers, so a capability can't be enabled without being
+  supported.
+- Breaking: `Builder::finish` refuses a TLV that receivers would discard, with `InvalidTlv` or
+  `BadLength`.
 
 ## 0.1.0 (2026-12-29)
 

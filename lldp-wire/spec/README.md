@@ -65,7 +65,8 @@ or PoE state whenever a later edition added a field.
 | 9.2.7.7.2 e) | An optional TLV running past the end of the frame is discarded; the TLVs before it are passed up | `c9_2_7_7_2_e_an_optional_…` |
 | 9.2.7.7.1 c) 3) i) | A TTL of zero ends validation: the shutdown is honoured whatever follows | `c9_2_7_7_1_c_validation_stops_…` |
 | 8.5.9.9 f) | A Management Address TLV of the wrong length is ignored and processing of the LLDPDU ends | `c8_5_9_9_f_…` |
-| 8.5.8.3 | Enabled capabilities not among system capabilities: the TLV is in error and discarded | `c8_5_8_3_…` |
+| 8.5.8.3 | Enabled capabilities not among system capabilities: the TLV is in error and discarded; the builder can't write one with `capabilities` | `c8_5_8_3_…` (two tests) |
+| 9.2.7.7.2 c), d); 8.5.9.9 f) | The builder refuses a TLV that receivers discard | `c9_2_7_7_2_the_builder_…` |
 | 9.2.7.7.1 a) 3), b) 3) | The neighbour is identified by its whole chassis ID and port ID | `c9_2_7_7_1_the_msap_identifier_…` |
 | 8.2 b) | A VLAN name is matched to the Port VLAN ID whichever comes first | `c8_2_b_a_vlan_name_…` |
 | 8.2 | An LLDPDU over 1500 octets is not built | `c8_2_an_lldpdu_over_1500_…` |

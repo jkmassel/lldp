@@ -1,7 +1,7 @@
 //! Writing a frame.
 use crate::{
     AddressFamily, ChassisIdSubtype, Error, Frame, InterfaceNumbering, MauType, PortIdSubtype,
-    autoneg, capability, dot1, dot3, kind, oui,
+    Supported, Tlv, autoneg, capability, dot1, dot3, kind, oui,
 };
 use crate::{ETHERTYPE, HEADER_LEN, MAX_LLDPDU_LEN, MIN_FRAME_LEN, NEAREST_BRIDGE};
 
@@ -12,12 +12,9 @@ use crate::{ETHERTYPE, HEADER_LEN, MAX_LLDPDU_LEN, MIN_FRAME_LEN, NEAREST_BRIDGE
 /// You can chain the calls without checking each one: `finish` reports it if the buffer was too
 /// small.
 ///
-/// `finish` checks the order of the TLVs, the ones that may not repeat, the size, and that no TLV
-/// this crate knows is too short. It doesn't find every mistake:
-/// - it accepts a TLV that receivers will discard, such as a capability that is enabled but not
-///   supported, or a name over 255 bytes added with [`tlv`](Builder::tlv);
-/// - if you add an End TLV, or a Management Address TLV that is too long, with `tlv`, it doesn't
-///   check what follows. Receivers ignore what follows these too.
+/// `finish` checks the order of the TLVs, the ones that may not repeat, the size, and that receivers
+/// won't discard any TLV this crate knows. It doesn't check what follows an End TLV that you add
+/// yourself with [`tlv`](Builder::tlv). Receivers ignore that too.
 pub struct Builder<'a> {
     buf: &'a mut [u8],
     len: usize,
@@ -112,9 +109,35 @@ impl<'a> Builder<'a> {
     pub fn system_description(&mut self, s: &[u8]) -> &mut Self {
         self.text(kind::SYSTEM_DESCRIPTION, s)
     }
-    /// System Capabilities: what the device can do, and which of those functions are enabled, as
-    /// bits from [`crate::capability`].
-    pub fn capabilities(&mut self, supported: u16, enabled: u16) -> &mut Self {
+    /// System Capabilities: what the device can do, and which of those functions are on. Leave out
+    /// what it can't do.
+    ///
+    /// ```
+    /// use lldp_wire::{Builder, Capability::*, Supported::*};
+    /// # let mac = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+    /// # let mut buf = [0; 60];
+    /// # let mut frame = Builder::new(&mut buf, mac);
+    /// # frame.chassis_mac(mac).port_mac(mac).ttl(120);
+    /// // a switch that can also route, with routing turned off
+    /// frame.capabilities(&[Enabled(Bridge), Disabled(Router)]);
+    /// # frame.finish().unwrap();
+    /// ```
+    ///
+    /// If a capability is listed as both, it is sent as enabled.
+    pub fn capabilities(&mut self, list: &[Supported]) -> &mut Self {
+        let (mut supported, mut enabled) = (0, 0);
+        for item in list {
+            match item {
+                Supported::Enabled(c) => {
+                    supported |= c.bit();
+                    enabled |= c.bit();
+                }
+                Supported::Disabled(c) => supported |= c.bit(),
+            }
+        }
+        self.capability_bits(supported, enabled)
+    }
+    fn capability_bits(&mut self, supported: u16, enabled: u16) -> &mut Self {
         self.tlv(
             kind::CAPABILITIES,
             &[&supported.to_be_bytes(), &enabled.to_be_bytes()],
@@ -123,7 +146,7 @@ impl<'a> Builder<'a> {
     /// System Capabilities for a device that is only an end station: not a switch, a router or an
     /// access point.
     pub fn station_only(&mut self) -> &mut Self {
-        self.capabilities(capability::STATION_ONLY, capability::STATION_ONLY)
+        self.capability_bits(capability::STATION_ONLY, capability::STATION_ONLY)
     }
     /// A management address of `family` (no OID).
     fn management(&mut self, family: AddressFamily, address: &[u8], if_index: u32) -> &mut Self {
@@ -200,7 +223,10 @@ impl<'a> Builder<'a> {
     ///   System Name, System Description, System Capabilities, or the same management address);
     /// - `ShutdownNotEmpty`: a time-to-live of 0 followed by another TLV;
     /// - `BadTlv`: a TLV added with [`tlv`](Builder::tlv) or [`org`](Builder::org) is too
-    ///   short for its type, or holds a management address of a length the standard doesn't allow.
+    ///   short for its type, or holds a management address of a length the standard doesn't allow;
+    /// - `InvalidTlv`: a TLV added with one of those two contradicts itself or is too long for its
+    ///   type (a name over 255 octets, for example);
+    /// - `BadLength`: a Management Address TLV added with `tlv` has octets left over.
     pub fn finish(&mut self) -> Result<usize, Error> {
         self.tlv(kind::END, &[]);
         if self.overflow || self.len - HEADER_LEN > MAX_LLDPDU_LEN {
@@ -214,8 +240,8 @@ impl<'a> Builder<'a> {
         }
         let frame = Frame::new(self.buf.get(..self.len).unwrap_or_default())?;
         let ttl = frame.validate()?;
-        // What validation on receipt doesn't cover: TLVs the standard allows once per frame,
-        // and a shutdown frame carrying more than the mandatory three.
+        // What validation on receipt doesn't refuse: TLVs that a receiver discards, TLVs the
+        // standard allows once per frame, and a shutdown frame with more than the mandatory three.
         for (i, t) in frame.tlvs().enumerate() {
             let Ok(t) = t else { break };
             if t.kind == kind::END {
@@ -223,6 +249,11 @@ impl<'a> Builder<'a> {
             }
             if i >= 3 && ttl == 0 {
                 return Err(Error::ShutdownNotEmpty);
+            }
+            if let Tlv::Org(org) = t.decode()?
+                && org.is_in_error()
+            {
+                return Err(Error::InvalidTlv(t.kind));
             }
             let once = matches!(
                 t.kind,

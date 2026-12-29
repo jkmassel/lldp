@@ -502,7 +502,10 @@ fn builder_edge_cases() {
         .ttl(60)
         .port_vlan_id(21)
         .max_frame_size(1522)
-        .capabilities(capability::BRIDGE | capability::ROUTER, capability::BRIDGE)
+        .capabilities(&[
+            Supported::Enabled(Capability::Bridge),
+            Supported::Disabled(Capability::Router),
+        ])
         .finish()
         .unwrap();
     let f = Frame::new(&buf[..len]).unwrap();

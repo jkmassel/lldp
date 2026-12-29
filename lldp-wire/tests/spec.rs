@@ -319,7 +319,7 @@ fn c8_1_multi_octet_numbers_are_most_significant_octet_first() {
         b.chassis_mac(SRC)
             .port_id(PortIdSubtype::LocallyAssigned, b"1")
             .ttl(0x0102)
-            .capabilities(0x0102, 0x0102)
+            .tlv(7, &[&[0x01, 0x02, 0x01, 0x02]])
             .management_ipv4([10, 0, 0, 1], 0x0102_0304)
             .port_vlan_id(0x0102)
             .max_frame_size(0x05EE);
@@ -1118,7 +1118,10 @@ fn c8_5_8_1_capability_bits_are_those_of_table_8_4() {
     // Figure 8-10: system capabilities, then enabled capabilities, two octets each
     let f = built(|b| {
         mandatory(b);
-        b.capabilities(capability::BRIDGE | capability::ROUTER, capability::BRIDGE);
+        b.capabilities(&[
+            Supported::Enabled(Capability::Bridge),
+            Supported::Disabled(Capability::Router),
+        ]);
     })
     .unwrap();
     assert_eq!(&f[31..37], &[0x0E, 4, 0x00, 0x14, 0x00, 0x04]);
@@ -1136,8 +1139,7 @@ fn c8_5_8_1_capability_bits_are_those_of_table_8_4() {
     })
     .unwrap();
     assert_eq!(&f[31..37], &[0x0E, 4, 0x00, 0x80, 0x00, 0x80]);
-    // bits 9 to 11 (C-VLAN, S-VLAN and Two-port MAC Relay components) have no names in the
-    // crate but are passed through
+    // bits 9 to 11: C-VLAN, S-VLAN and Two-port MAC Relay components
     assert_eq!(
         RawTlv {
             kind: 7,
@@ -1163,6 +1165,81 @@ fn c8_5_8_3_an_enabled_capability_that_is_not_a_system_capability_is_an_error() 
             "{supported:04x} {enabled:04x}"
         );
     }
+}
+
+#[test]
+fn c8_5_8_3_the_builder_enables_only_capabilities_the_system_has() {
+    use Capability::*;
+    let all = [
+        Other, Repeater, Bridge, WlanAp, Router, Telephone, Docsis, CVlan, SVlan, Tpmr,
+    ];
+    let states = |c| [Supported::Enabled(c), Supported::Disabled(c)];
+    // every list of two, the same capability twice and in both states included
+    for a in all.into_iter().flat_map(states) {
+        for b in all.into_iter().flat_map(states) {
+            let f = built(|f| {
+                mandatory(f);
+                f.capabilities(&[a, b]);
+            })
+            .unwrap();
+            let Ok(Tlv::Capabilities { supported, enabled }) = nth(&f, 3) else {
+                panic!("{a:?} {b:?}");
+            };
+            let bit = |s| match s {
+                Supported::Enabled(c) => (c.bit(), c.bit()),
+                Supported::Disabled(c) => (c.bit(), 0),
+            };
+            assert_eq!(supported, bit(a).0 | bit(b).0);
+            assert_eq!(enabled, bit(a).1 | bit(b).1);
+        }
+    }
+}
+
+#[test]
+fn c9_2_7_7_2_the_builder_refuses_a_tlv_that_receivers_discard() {
+    let long = [b'n'; 300];
+    let cases: [(u8, &[u8], Error); 7] = [
+        (7, &[0x00, 0x04, 0x00, 0x14], Error::InvalidTlv(7)), // router enabled, not supported
+        (4, &long, Error::InvalidTlv(4)),
+        (5, &long, Error::InvalidTlv(5)),
+        (6, &long, Error::InvalidTlv(6)),
+        // a management address with an octet left over
+        (
+            8,
+            &[5, 1, 192, 0, 2, 53, 2, 0, 0, 0, 1, 0, 9],
+            Error::BadLength(8),
+        ),
+        // a protocol VLAN that is enabled, but not supported
+        (
+            127,
+            &[0x00, 0x80, 0xC2, 2, 0x04, 0, 5],
+            Error::InvalidTlv(127),
+        ),
+        // a protocol VLAN over 4094
+        (
+            127,
+            &[0x00, 0x80, 0xC2, 2, 0x06, 0x0F, 0xFF],
+            Error::InvalidTlv(127),
+        ),
+    ];
+    for (kind, value, error) in cases {
+        let mut buf = [0; 600];
+        let mut b = Builder::new(&mut buf, SRC);
+        mandatory(&mut b);
+        assert_eq!(b.tlv(kind, &[value]).finish(), Err(error), "{value:02x?}");
+    }
+    // a VLAN name of 33 octets
+    let mut buf = [0; 600];
+    let mut b = Builder::new(&mut buf, SRC);
+    mandatory(&mut b);
+    b.org(DOT1, 3, &[&[0, 5, 33][..], &[b'v'; 33]].concat());
+    assert_eq!(b.finish(), Err(Error::InvalidTlv(127)));
+    // an unknown organisation's TLV, and an IEEE one this crate doesn't know, are fine
+    let mut buf = [0; 600];
+    let mut b = Builder::new(&mut buf, SRC);
+    mandatory(&mut b);
+    b.org([0, 0, 0x5E], 2, &[4, 0, 5]).org(DOT1, 9, &[1, 2, 3]);
+    assert!(b.finish().is_ok());
 }
 
 #[test]
