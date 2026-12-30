@@ -40,14 +40,15 @@ An LLDP frame is a list of TLVs. A TLV is one field: its type, its length and it
 
 - `Neighbor` is a summary of one frame: which device sent it, from which port, in which VLAN. It is
   a copy, so you can keep it after the frame is gone. Start here. It keeps all the text the standard
-  allows, and takes about 1.3 KB. `Neighbor::<64>::from_frame_cut` keeps at most 64 bytes of each ID,
+  allows, and takes about 1.4 KB. `Neighbor::<64>::from_frame_cut` keeps at most 64 bytes of each ID,
   name and description.
 - `Frame::tlvs()` gives you every TLV in a frame, and `Frame::validate()` checks a frame against
   the standard's rules.
 - `RawTlv::decode()` and `Org::decode()` turn a TLV into typed fields. They know the basic TLVs, the
   main IEEE 802.1 ones (such as port VLAN and VLAN names) and the main IEEE 802.3 ones (link speed,
-  basic PoE, link aggregation, frame size). You get everything else as bytes.
-- `Builder` writes a frame into a buffer.
+  PoE, link aggregation, frame size). You get everything else as bytes.
+- `Builder` writes a frame into a buffer. With `power_pd`, a device powered over the cable tells the
+  switch how much power it needs.
 
 ## Tests
 

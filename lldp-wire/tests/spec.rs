@@ -2047,7 +2047,8 @@ fn e79_3_2_power_via_mdi() {
             support: 0x0F,
             power_pair: 1,
             class: 0,
-            more: &[]
+            dll: None,
+            ext: None
         }
     );
     assert_eq!(
@@ -2056,7 +2057,8 @@ fn e79_3_2_power_via_mdi() {
             support: 0,
             power_pair: 2,
             class: 4,
-            more: &[]
+            dll: None,
+            ext: None
         }
     );
     // 79.3.2.1.2 to .4: what a PD sends in the other bits is undefined, so only the port class
@@ -2091,9 +2093,190 @@ fn e79_3_2_power_via_mdi() {
             len
         );
         assert!(
-            matches!(org_of(DOT3, 2, &data), OrgTlv::PowerViaMdi { support: 7, power_pair: 1, class: 4, more } if more.len() == len - 7)
+            matches!(org_of(DOT3, 2, &data), OrgTlv::PowerViaMdi { support: 7, power_pair: 1, class: 4, dll, ext } if dll.is_some() == (len >= 12) && ext.is_some() == (len == 29))
         );
-        assert!(Neighbor::parse(&f).unwrap().power_sourcing);
+        let n = Neighbor::parse(&f).unwrap();
+        assert!(n.power_sourcing);
+        assert_eq!((n.power.is_some(), n.power_ext), (len >= 12, len == 29));
+    }
+}
+
+#[test]
+fn e79_3_2_4_to_6_power_type_source_priority_and_values() {
+    use PowerPriority as P;
+    use PowerSource as S;
+    use PowerType as T;
+    let dll = |bits| {
+        // Table 79-8 and 79-9: 0x0102 and 0x0304 in units of 0.1 W
+        match org_of(DOT3, 2, &[0, 1, 1, bits, 1, 2, 3, 4]) {
+            OrgTlv::PowerViaMdi { dll: Some(d), .. } => d,
+            other => panic!("{other:?}"),
+        }
+    };
+    // Table 79-7: bits 7:6 the type, 5:4 the source, 3 reserved, 2 PD 4PID, 1:0 the priority
+    for bits in 0..=255u8 {
+        let d = dll(bits);
+        let power_type = [T::Type2Pse, T::Type2Pd, T::Type1Pse, T::Type1Pd][usize::from(bits >> 6)];
+        let pse = [S::Unknown, S::Primary, S::Backup, S::Reserved];
+        let pd = [S::Unknown, S::Pse, S::Reserved, S::PseAndLocal];
+        let source = if bits & 0x40 == 0 { pse } else { pd }[usize::from(bits >> 4 & 3)];
+        let priority = [P::Unknown, P::Critical, P::High, P::Low][usize::from(bits & 3)];
+        let four_pair = bits & 0x04 != 0;
+        let (requested, allocated) = (0x0102, 0x0304);
+        let want = DllPower {
+            power_type,
+            source,
+            four_pair,
+            priority,
+            requested,
+            allocated,
+        };
+        assert_eq!(d, want, "{bits:02x}");
+    }
+}
+
+#[test]
+fn e79_3_2_7_to_13_type_3_and_4_extension() {
+    let mut data = vec![0x07, 1, 5, 0x10, 0, 1, 0, 2]; // the first fields
+    data.extend([0, 3, 0, 4, 0, 5, 0, 6]); // asked for on A and B, allowed on A and B
+    data.extend([0x87, 0xF6]); // 4-pair to a single-signature device, alternative A: class 6
+    data.extend([0x02, 0x02, 0x58, 0x04]); // setup, the most available, Autoclass
+    data.extend([0x74, 0x00, 0x3C]); // power down (0x1D in the top 6 bits), 60 s
+    fn ext(data: &[u8]) -> Option<PowerExt<'_>> {
+        match org_of(DOT3, 2, data) {
+            OrgTlv::PowerViaMdi { ext, .. } => ext,
+            other => panic!("{other:?}"),
+        }
+    }
+    let e = ext(&data).unwrap();
+    assert_eq!((e.requested_a(), e.requested_b()), (3, 4));
+    assert_eq!((e.allocated_a(), e.allocated_b()), (5, 6));
+    assert_eq!((e.status(), e.setup()), (0x87F6, 2));
+    assert_eq!((e.max_available(), e.autoclass()), (600, 4));
+    assert_eq!(e.power_down(), 0x74003C);
+    assert_eq!((e.class(), e.power_down_s()), (Some(6), Some(60)));
+    // Table 79-14: 0 and 9 to 14 are reserved, 15 is a dual-signature device
+    for n in 0..16u8 {
+        data[17] = 0xF0 | n;
+        let class = ext(&data).unwrap().class();
+        assert_eq!(class, (1..=8).contains(&n).then_some(n));
+    }
+    // Table 79-18: any other request value is ignored; the time has 18 bits
+    data[22..].copy_from_slice(&[0x77, 0xFF, 0xFF]);
+    assert_eq!(ext(&data).unwrap().power_down_s(), Some(262_143));
+    data[22] = 0x70;
+    assert_eq!(ext(&data).unwrap().power_down_s(), None);
+    // one octet short: only the first fields count. Octets after it: ignored
+    assert_eq!(ext(&data[..24]), None);
+    data.push(9);
+    assert!(ext(&data).is_some());
+}
+
+/// A powered device's request, and the octets of Table 79-7 to 79-15 that say it.
+#[test]
+fn e79_3_2_a_powered_device_asks_for_power() {
+    let power = PdPower {
+        class: PdClass::Type2Class4,
+        source: PdSource::Pse,
+        four_pair: false,
+        priority: PowerPriority::High,
+        requested: PowerValue::new(255).unwrap(),
+        allocated: 130,
+    };
+    let sent = |power: &PdPower, extended: bool| {
+        let f = built(|b| {
+            mandatory(b);
+            if extended {
+                b.power_pd_extended(power);
+            } else {
+                b.power_pd(power);
+            }
+        })
+        .unwrap();
+        let frame = Frame::new(&f).unwrap();
+        frame.tlvs().nth(3).unwrap().unwrap().value[4..].to_vec()
+    };
+    let basic = [0, 1, 5, 0x52, 0, 255, 0, 130];
+    assert_eq!(sent(&power, false), basic);
+    // 79.3.2: types 1 and 2 shall not send the extension
+    assert_eq!(sent(&power, true), basic);
+
+    // every type and class: type 1 says so, and the others say type 2 (79.3.2.4.1)
+    use PdClass::*;
+    for (class, type1, number, setup) in [
+        (Type1Class0, true, 0, None),
+        (Type1Class1, true, 1, None),
+        (Type1Class2, true, 2, None),
+        (Type1Class3, true, 3, None),
+        (Type2Class4, false, 4, None),
+        (Type3Class1, false, 1, Some(0x04)),
+        (Type3Class2, false, 2, Some(0x04)),
+        (Type3Class3, false, 3, Some(0x04)),
+        (Type3Class4, false, 4, Some(0x04)),
+        (Type3Class5, false, 5, Some(0x04)),
+        (Type3Class6, false, 6, Some(0x04)),
+        (Type4Class7, false, 7, Some(0x08)),
+        (Type4Class8, false, 8, Some(0x08)),
+    ] {
+        let power = PdPower {
+            class,
+            source: PdSource::PseAndLocal,
+            four_pair: true,
+            priority: PowerPriority::Low,
+            ..power
+        };
+        // Table 79-6: class 4 and above are one value
+        let mut want = vec![0, 1, [1, 2, 3, 4, 5, 5, 5, 5, 5][usize::from(number)]];
+        want.push(if type1 { 0xF7 } else { 0x77 });
+        want.extend([0, 255, 0, 130]);
+        assert_eq!(sent(&power, false), want);
+        if let Some(setup) = setup {
+            want.extend([0; 8]); // nothing on A and B
+            want.extend([0x13, 0xF0 | number]); // powered, single-signature, its class
+            want.push(setup);
+            want.extend([0; 6]); // the most available, Autoclass, power down
+            assert_eq!(want.len(), 25);
+        }
+        assert_eq!(sent(&power, true), want, "{class:?}");
+    }
+    for (priority, bits) in [
+        (PowerPriority::Unknown, 0),
+        (PowerPriority::Critical, 1),
+        (PowerPriority::High, 2),
+        (PowerPriority::Low, 3),
+    ] {
+        let source = PdSource::Unknown;
+        let power = PdPower {
+            priority,
+            source,
+            ..power
+        };
+        assert_eq!(sent(&power, false)[3], 0x40 | bits);
+    }
+    // the values a request may have
+    for tenths in [0, 1000, u16::MAX] {
+        assert_eq!(PowerValue::new(tenths), None);
+    }
+    assert_eq!(PowerValue::new(999).map(PowerValue::get), Some(999));
+}
+
+#[test]
+fn a_supplying_device_grants_a_request_it_has_seen() {
+    let ask = PowerValue::new(220).unwrap();
+    for (support, bits, requested, allocated, granted) in [
+        (0x07, 0x10, 220u16, 220u16, true),
+        (0x07, 0x90, 220, 255, true),
+        (0x07, 0x10, 220, 130, false), // it allows less
+        (0x07, 0x10, 130, 255, false), // it hasn't seen this request yet
+        (0x00, 0x50, 220, 220, false), // another powered device
+        (0x07, 0x10, 220, 999, true),
+        (0x07, 0x10, 220, 1000, false), // Table 79-9: the valid values end at 999
+        (0x07, 0x10, 220, u16::MAX, false),
+    ] {
+        let (r, a) = (requested.to_be_bytes(), allocated.to_be_bytes());
+        let data = [support, 1, 5, bits, r[0], r[1], a[0], a[1]];
+        let n = Neighbor::parse(&lldpdu(&[org(DOT3, 2, &data)])).unwrap();
+        assert_eq!(n.power.unwrap().grants(ask), granted, "{data:?}");
     }
 }
 
@@ -2219,7 +2402,8 @@ fn octets_beyond_the_fields_a_receiver_knows_are_ignored_in_organizationally_spe
             support: 7,
             power_pair: 1,
             class: 0,
-            more: &[9, 8]
+            dll: None, // two octets are too few for it
+            ext: None
         }
     );
     assert_eq!(

@@ -3,6 +3,8 @@
 
 Checks that:
 - lldpd reads the frame that examples/build.rs builds, and shows the values that are in it;
+- lldpd reads the PoE type 3 request from the same example, with its extended fields;
+- examples/lldp_dump.rs reads what lldpd sends as a switch that allows a request;
 - lldpd forgets the device when it gets the shutdown frame from the same example;
 - examples/lldp_dump.rs reads the frame that lldpd sends.
 
@@ -35,6 +37,23 @@ def neighbour():
     seen = json.loads(run("lldpcli", "-f", "json0", "show", "neighbors", "ports", THEIRS, "details"))
     return json.dumps(seen) if "unit-1" in json.dumps(seen) else ""
 
+def switch_allows(requested, allocated):
+    """Have lldpd announce itself as a type 2 switch that has seen a request, both in mW. Return what
+    we read from the frame that says so."""
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88CC)) as s, tempfile.NamedTemporaryFile() as file:
+        s.bind((OURS, 0x88CC))
+        s.settimeout(1)
+        run("lldpcli", "configure", "ports", THEIRS, "dot3", "power", "pse", "supported", "enabled", "powerpairs", "signal",
+            "class", "class-4", "type", "2", "source", "primary", "priority", "high",
+            "requested", str(requested), "allocated", str(allocated))
+        def read():
+            try: frame = s.recv(2000)
+            except TimeoutError: return ""
+            pathlib.Path(file.name).write_bytes(frame)
+            got = run(examples / "lldp_dump", file.name)
+            return got if f"requested: {requested // 100}, allocated: {allocated // 100} " in got else ""
+        return wait_for(f"lldpd allowing {allocated} mW", read, 40)  # it sends every 30 s at least
+
 frames = {
     name: bytes.fromhex(data.replace(",", " "))
     for name, data in re.findall(r"^(\w+): \[(.*)\]$", run(examples / "build"), re.M)
@@ -57,9 +76,26 @@ try:
             s.bind((OURS, 0))
             s.send(frames["announcement"])
             shown = wait_for("our announcement in lldpd", neighbour)
-            for value in ("00:00:5e:00:53:01", "Example sensor, version 1.2.3", "192.0.2.53", "121", "100BaseTXFD"):
+            for value in ("00:00:5e:00:53:01", "Example sensor, version 1.2.3", "192.0.2.53", "121", "100BaseTXFD", '"6500"', '"13000"'):
                 if value not in shown: sys.exit(f"FAILED: lldpd doesn't show {value!r}: {shown}")
             print("ok: lldpd reads our announcement")
+
+            s.send(frames["type3_request"])
+            shown = wait_for("our type 3 request in lldpd", lambda: '"51000"' in (seen := neighbour()) and seen)
+            # Not "power-type-ext": lldpd 1.0.19 doesn't shift that field, and shows type 3 as type 4.
+            for value in ('"25500"', '"class 6"', '"single-signature PD or 2-pair only PSE"'):
+                if value not in shown: sys.exit(f"FAILED: lldpd doesn't show {value!r}: {shown}")
+            # The names lldpd has for a powered status of 1. The first is the standard's. 1.0.19 has the second.
+            if not any(name in shown for name in ('"Powered single-signature PD"', '"2-pair powered PD"')):
+                sys.exit(f"FAILED: lldpd doesn't show a powered status of 1: {shown}")
+            print("ok: lldpd reads our type 3 request")
+
+            for allocated in (13000, 22000):  # the request seen, then allowed
+                got = switch_allows(22000, allocated)
+                for value in ("power-via-mdi 0x07 1 5 ", "power_type: Type2Pse", "source: Primary", "priority: High"):
+                    if value not in got: sys.exit(f"FAILED: we don't show {value!r}: {got}")
+            print("ok: we read what lldpd allows as a switch")
+
             s.send(frames["shutdown"])
             wait_for("lldpd forgetting us after the shutdown", lambda: not neighbour())
             print("ok: lldpd forgets us after our shutdown")

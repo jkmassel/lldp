@@ -207,11 +207,12 @@ pub fn digest(frame: &[u8]) -> String {
                         support,
                         power_pair,
                         class,
-                        more,
+                        dll,
+                        ext,
                     } => writeln!(
                         s,
-                        "power-via-mdi 0x{support:02x} {power_pair} {class} {}",
-                        hex(more)
+                        "power-via-mdi 0x{support:02x} {power_pair} {class} {} {dll:?} {ext:?}",
+                        hex(&o.data[3..])
                     ),
                     OrgTlv::LinkAggregation { status, port_id } => {
                         writeln!(s, "link-aggregation 0x{status:02x} {port_id}")
