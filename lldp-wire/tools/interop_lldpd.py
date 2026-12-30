@@ -57,7 +57,7 @@ try:
             s.bind((OURS, 0))
             s.send(frames["announcement"])
             shown = wait_for("our announcement in lldpd", neighbour)
-            for value in ("00:00:5e:00:53:01", "Example sensor, version 1.2.3", "192.0.2.53", "121", "100BaseTXFD"):
+            for value in ("00:00:5e:00:53:01", "Example sensor, version 1.2.3", "192.0.2.53", "121", "100BaseTXFD", '"6500"', '"13000"'):
                 if value not in shown: sys.exit(f"FAILED: lldpd doesn't show {value!r}: {shown}")
             print("ok: lldpd reads our announcement")
             s.send(frames["shutdown"])

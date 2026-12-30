@@ -84,6 +84,7 @@ struct Readme;
 mod build;
 mod codes;
 mod neighbor;
+mod power;
 mod tlv;
 
 pub use build::Builder;
@@ -91,6 +92,10 @@ pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, Po
 pub use codes::{AutoNeg, Capability, Supported, VlanId};
 pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
 pub use neighbor::{MAX_TEXT_LEN, MsapId, Neighbor, Text, VLAN_NAME_LEN};
+pub use power::{
+    DllPower, PdClass, PdPower, PdSource, PowerExt, PowerPriority, PowerSource, PowerType,
+    PowerValue,
+};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.

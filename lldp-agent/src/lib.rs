@@ -85,7 +85,7 @@
 //!
 //! An `Agent<N>` keeps up to `N` neighbours in a fixed array, so it can live in a `static` and its
 //! memory use never changes. Each takes about 1.4 KB, because all its text is kept. An
-//! `Agent<N, 64>` keeps at most 64 bytes of each ID, name and description, and takes about 410 bytes
+//! `Agent<N, 64>` keeps at most 64 bytes of each ID, name and description, and takes about 430 bytes
 //! for each: see [`Agent`].
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]

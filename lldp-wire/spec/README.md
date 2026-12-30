@@ -82,6 +82,9 @@ or PoE state whenever a later edition added a field.
 | 802.3 79.1.1 | Frames padded to 60 octets; LLDPDU at most 1500 | `e79_1_1_…` |
 | 802.3 79.3.1 | MAC/PHY Configuration/Status, bit order of the advertised capabilities; an all-zero TLV is valid | `e79_3_1_…` (two tests) |
 | 802.3 79.3.2 | Power Via MDI of 7, 12 or 29 octets; only the port class bit is defined for both ends | `e79_3_2_…` |
+| 802.3 79.3.2.4 to 79.3.2.6 | The power type, source and priority, and the powers asked for and allowed | `e79_3_2_4_to_6_…` |
+| 802.3 79.3.2.7 to 79.3.2.13 | The type 3 and 4 fields: the class and the power down request are decoded, and the others are given as sent | `e79_3_2_7_to_13_…` |
+| 802.3 79.3.2 | What a powered device sends, for every type and single-signature class | `e79_3_2_a_powered_device_…` |
 | 802.3 79.3.3 | Link Aggregation (deprecated) | `e79_3_3_…` |
 | 802.3 79.3.4 | Maximum Frame Size: 1518, 1522 or 2000; other values are reported as sent | `e79_3_4_…` (two tests) |
 | 802.3 Table 79-1, 79.5.3 | EEE, EEE fast wake, Additional Ethernet Capabilities and Power Via MDI Measurements are optional and come back undecoded | `e79_3_tlvs_…` |
@@ -123,5 +126,9 @@ To compare neighbours, `lldp-wire` has two functions that the standard doesn't d
 - 802.1AB Clause 6 (operation with IEEE 802.1X port access control).
 - IEEE Std 802.1AX, which now defines the Link Aggregation TLV (IEEE 802.1 subtype 7). The
   crate decodes it with the layout of the deprecated IEEE 802.3 one.
-- The fields of Power Via MDI beyond the first three (802.3 79.3.2.4 onward): the crate hands
-  them back as `more`.
+- The fields of Power Via MDI beyond the first three (802.3 79.3.2.4 to 79.3.2.13) were checked
+  against the text of Clause 79 in a public
+  [contribution to IEEE P802.3da](https://grouper.ieee.org/groups/802/3/da/public/0125/SPMD_Potterf_LLDP_TLV_Proposals.docx),
+  and not against the published standard. The builder has no method for a device that supplies power,
+  or for a dual-signature one.
+- The state diagrams for agreeing on power (802.3 33.6 and 145.5): the caller runs them.

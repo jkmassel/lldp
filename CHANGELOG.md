@@ -2,6 +2,18 @@
 
 Both crates share a version number and follow [Semantic Versioning](https://semver.org).
 
+## 0.3.0 (unreleased)
+
+- `Builder::power_pd` writes the request of a device powered over the cable (PoE), and
+  `power_pd_extended` adds the fields for types 3 and 4. `DllPower::grants` tells whether the switch
+  has allowed it.
+- `Neighbor::power` holds the power asked for and allowed. When it changes, the agent reports
+  `Updated`. `Neighbor::power_ext` tells whether the sender is type 3 or 4. Each neighbour takes 8
+  more bytes of RAM.
+- Breaking: `OrgTlv::PowerViaMdi` has `dll` and `ext` instead of the undecoded bytes, `more`. Those
+  bytes are still in `Org::data`, after the first three.
+- A new example, `poe`: a device asks for more power and waits for the answer.
+
 ## 0.2.1 (2026-12-29)
 
 The first version on crates.io. The code of the crates is the same as in 0.2.0.

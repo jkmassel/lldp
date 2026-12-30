@@ -2,7 +2,8 @@
 //!
 //!     cargo run -p lldp-wire --example build
 use lldp_wire::{
-    AutoNeg, Builder, ChassisId, DEFAULT_TTL_S, Error, MauType, Neighbor, PortId, pmd,
+    AutoNeg, Builder, ChassisId, DEFAULT_TTL_S, Error, MauType, Neighbor, PdClass, PdPower,
+    PdSource, PortId, PowerPriority, PowerValue, pmd,
 };
 
 const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
@@ -25,7 +26,16 @@ fn announcement(buf: &mut [u8]) -> Result<usize, Error> {
             AutoNeg::Enabled,
             pmd::BASE_100TX | pmd::BASE_100TX_FULL,
             MauType::Base100TxFull,
-        );
+        )
+        // only for a device powered over the cable
+        .power_pd(&PdPower {
+            class: PdClass::Type1Class3,
+            source: PdSource::Pse,
+            four_pair: false,
+            priority: PowerPriority::Unknown,
+            requested: PowerValue::new(65).expect("6.5 W is in range"),
+            allocated: 130, // what the switch last allowed: 13.0 W
+        });
     // the calls above return no errors: `finish` checks the frame, and reports a buffer that is
     // too small
     frame.finish()

@@ -1,7 +1,7 @@
 //! Typed views of the TLVs this crate understands.
 use crate::{
-    AddressFamily, ChassisIdSubtype, Error, InterfaceNumbering, MauType, PortIdSubtype, RawTlv,
-    dot1, dot3, kind, oui, protocol_vlan,
+    AddressFamily, ChassisIdSubtype, DllPower, Error, InterfaceNumbering, MauType, PortIdSubtype,
+    PowerExt, RawTlv, dot1, dot3, kind, oui, protocol_vlan,
 };
 
 /// Which device sent a frame (Chassis ID, Table 8-2).
@@ -259,8 +259,10 @@ pub enum OrgTlv<'a> {
         power_pair: u8,
         /// The power class, as sent.
         class: u8,
-        /// The fields 802.3at and 802.3bt added, undecoded.
-        more: &'a [u8],
+        /// How much power is asked for and allowed, if the sender says. 802.3at added this.
+        dll: Option<DllPower>,
+        /// The fields for PoE types 3 and 4, if there are any. 802.3bt added these.
+        ext: Option<PowerExt>,
     },
     /// Link Aggregation: IEEE 802.1 subtype 7, or the deprecated IEEE 802.3 subtype 3.
     LinkAggregation {
@@ -483,7 +485,8 @@ impl<'a> Org<'a> {
                 support: d[0],
                 power_pair: d[1],
                 class: d[2],
-                more: &d[3..],
+                dll: DllPower::decode(&d[3..]),
+                ext: d.get(8..).and_then(PowerExt::decode),
             },
             (oui::IEEE_8023, dot3::LINK_AGGREGATION) | (oui::IEEE_8021, dot1::LINK_AGGREGATION)
                 if d.len() >= 5 =>

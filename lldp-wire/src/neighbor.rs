@@ -1,6 +1,6 @@
 //! A fixed-size summary of one received frame.
 use crate::codes::{ChassisIdSubtype, PortIdSubtype};
-use crate::{ChassisId, Error, Frame, OrgTlv, PortId, Tlv, mdi_power};
+use crate::{ChassisId, DllPower, Error, Frame, OrgTlv, PortId, Tlv, mdi_power};
 
 /// A short piece of text copied out of a frame; longer input is cut to `N` bytes (at most 255).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,8 +61,8 @@ pub const VLAN_NAME_LEN: usize = 32;
 /// Everything is copied out of the frame, so this can be kept after the frame is gone.
 ///
 /// `TEXT` is the most bytes to keep of each ID, name and description. The default keeps all that the
-/// standard allows, which makes a `Neighbor` about 1.3 KB. If that is too much, make a shorter one
-/// with [`Neighbor::from_frame_cut`]: a `Neighbor<64>` is 384 bytes.
+/// standard allows, which makes a `Neighbor` about 1.4 KB. If that is too much, make a shorter one
+/// with [`Neighbor::from_frame_cut`]: a `Neighbor<64>` is 392 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Neighbor<const TEXT: usize = MAX_TEXT_LEN> {
     /// Which device this is. A MAC address is written `aa:bb:cc:dd:ee:ff`, and an IPv4 address
@@ -94,6 +94,11 @@ pub struct Neighbor<const TEXT: usize = MAX_TEXT_LEN> {
     /// The sender says its port is the kind that supplies power (a PSE, IEEE 802.3 Power Via MDI).
     /// For whether PoE is supported and enabled on it, see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
     pub power_sourcing: bool,
+    /// How much power is asked for and allowed over PoE, if the sender says.
+    pub power: Option<DllPower>,
+    /// The sender also sent the fields for PoE types 3 and 4: it is one of those itself. To read them,
+    /// see [`OrgTlv::PowerViaMdi`](crate::OrgTlv).
+    pub power_ext: bool,
     /// The text above may be cut to `TEXT` bytes, but the standard identifies a neighbour by its whole
     /// chassis ID and port ID.
     msap: MsapId,
@@ -148,8 +153,11 @@ impl<const TEXT: usize> Neighbor<TEXT> {
             Tlv::Org(org) => match org.decode() {
                 OrgTlv::PortVlanId(v) => n.port_vlan = (v != 0).then_some(v),
                 OrgTlv::MaxFrameSize(s) => n.max_frame_size = (s != 0).then_some(s),
-                OrgTlv::PowerViaMdi { support, .. } => {
-                    n.power_sourcing = support & mdi_power::PSE != 0
+                OrgTlv::PowerViaMdi {
+                    support, dll, ext, ..
+                } => {
+                    n.power_sourcing = support & mdi_power::PSE != 0;
+                    (n.power, n.power_ext) = (dll, ext.is_some());
                 }
                 OrgTlv::VlanName { .. } => names = true,
                 _ => {}
