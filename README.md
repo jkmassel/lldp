@@ -32,8 +32,8 @@ Add `lldp-agent` when a device should take part in LLDP itself:
 
 ```toml
 [dependencies]
-lldp-wire = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
-lldp-agent = { git = "https://github.com/jkmassel/lldp", tag = "v0.1.0" }
+lldp-wire = { git = "https://github.com/jkmassel/lldp", tag = "v0.2.0" }
+lldp-agent = { git = "https://github.com/jkmassel/lldp", tag = "v0.2.0" }
 ```
 
 If you use `lldp-agent`, you can leave out the `lldp-wire` line: the agent includes it as
@@ -48,8 +48,10 @@ use lldp_wire::Neighbor;
 fn print_neighbor(frame: &[u8]) {
     if let Ok(n) = Neighbor::parse(frame) {
         let text = |t| String::from_utf8_lossy(t).into_owned();
-        // VLAN 0 means the port has none, or the switch didn't say
-        println!("{} port {}, VLAN {}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()), n.port_vlan);
+        println!("{} port {}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()));
+        if let Some(vlan) = n.port_vlan {
+            println!("VLAN {vlan}");
+        }
     }
 }
 ```
@@ -69,7 +71,7 @@ There are more examples. Run one with `cargo run -p <crate> --example <name>`:
 
 ## Status
 
-This is version 0.1, and the API may still change. The crates are not on crates.io yet. They need
+This is version 0.2, and the API may still change. The crates are not on crates.io yet. They need
 Rust 1.88 or later; raising that minimum counts as a minor version change. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 

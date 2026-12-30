@@ -69,7 +69,7 @@
 //! - **Link Aggregation is decoded with the deprecated IEEE 802.3 layout** under either OUI. It is
 //!   now defined in IEEE Std 802.1AX, which was not checked.
 //! - **[`Neighbor::same_port`] compares a 64-bit hash** of the whole chassis and port IDs, along
-//!   with the start of each. Two different ports could in principle compare equal.
+//!   with the text kept of each. Two different ports could in principle compare equal.
 //!
 //! [`spec/README.md`](https://github.com/jkmassel/lldp/blob/main/lldp-wire/spec/README.md) lists
 //! every rule, the test for it, and what was not checked.
@@ -88,8 +88,9 @@ mod tlv;
 
 pub use build::Builder;
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
+pub use codes::{AutoNeg, Capability, Supported, VlanId};
 pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
-pub use neighbor::{DESCRIPTION_LEN, ID_LEN, NAME_LEN, Neighbor, Text, VLAN_NAME_LEN};
+pub use neighbor::{MAX_TEXT_LEN, MsapId, Neighbor, Text, VLAN_NAME_LEN};
 pub use tlv::{ChassisId, ManagementAddress, Org, OrgTlv, PortId, Tlv};
 
 /// The "nearest bridge" group address, where LLDP is normally sent.
@@ -135,9 +136,10 @@ pub enum Error {
     /// inside it, or it holds a chassis ID, port ID or management address of a length the standard
     /// doesn't allow. On receipt this invalidates the whole frame (9.2.7.7.2 b).
     BadTlv(u8),
-    /// A TLV contradicts itself or is longer than its format allows. Examples are an enabled
+    /// A TLV contradicts itself, is longer than its format allows, or holds a value the standard
+    /// doesn't allow. Examples are an enabled
     /// capability that the system doesn't have, and text over 255 octets. On receipt only this TLV
-    /// is discarded (9.2.7.7.2 c, d).
+    /// is discarded (9.2.7.7.2 c, d). [`Builder::finish`] refuses to build one.
     InvalidTlv(u8),
     /// A Management Address TLV with octets left over after its fields. On receipt it is
     /// ignored and nothing after it is processed (8.5.9.9 f).
@@ -230,14 +232,15 @@ impl<'a> Frame<'a> {
     /// - [`Error::BadTlv`]: a TLV this crate knows is too short for its fields, or holds a
     ///   management address of a length the standard doesn't allow.
     pub fn validate(&self) -> Result<u16, Error> {
-        self.walk(|_| {})
+        self.walk(&mut |_| {})
     }
 
     /// Apply the validation rules and hand each optional TLV that survives them to `f`:
     /// TLVs in error or over-long are skipped, and a Management Address TLV with a bad length
     /// ends the walk. A frame can be refused after some TLVs have been handed over, so
     /// callers that collect from `f` must throw away what they have on `Err`.
-    pub(crate) fn walk(&self, mut f: impl FnMut(Tlv<'a>)) -> Result<u16, Error> {
+    // (`dyn`, so that there is one copy of this in the program and not one for each `f`)
+    pub(crate) fn walk(&self, f: &mut dyn FnMut(Tlv<'a>)) -> Result<u16, Error> {
         let mut ttl = 0;
         let mut seen = 0;
         for (i, t) in self.tlvs().enumerate() {
@@ -276,7 +279,7 @@ impl<'a> Frame<'a> {
                     if matches!(t.kind, kind::CHASSIS_ID | kind::PORT_ID | kind::TTL) {
                         return Err(Error::Duplicate(t.kind));
                     }
-                    match t.decode() {
+                    match t.decode_optional() {
                         Err(Error::BadTlv(k)) => return Err(Error::BadTlv(k)), // 9.2.7.7.2 b)
                         Err(Error::BadLength(_)) => break,                     // 8.5.9.9 f)
                         Err(_) => {}                                           // 9.2.7.7.2 c), d)

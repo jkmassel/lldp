@@ -19,12 +19,12 @@ fn m4250_access_port() {
         s(n.system_description.as_bytes()),
         "M4250-40G8XF-PoE+ 40x1G PoE+ 960W and 8xSFP+ Managed Switch, 13.0.5.20, 1.0.0.12"
     );
-    assert_eq!(n.management_ip, [203, 0, 113, 202]);
+    assert_eq!(n.management_ip, Some([203, 0, 113, 202]));
     assert_eq!(
         (n.port_vlan, s(n.port_vlan_name.as_bytes())),
-        (5, "VLAN0005")
+        (Some(5), "VLAN0005")
     );
-    assert_eq!((n.max_frame_size, n.power_sourcing), (9216, true));
+    assert_eq!((n.max_frame_size, n.power_sourcing), (Some(9216), true));
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn m4250_trunk_port() {
     assert_eq!(s(n.port_id.as_bytes()), "0/40");
     assert_eq!(
         (n.port_vlan, s(n.port_vlan_name.as_bytes())),
-        (1, "VLAN0001")
+        (Some(1), "VLAN0001")
     ); // of the nine listed, the port's own
     let access = Neighbor::parse(&unhex(M4250_ACCESS)).unwrap();
     assert!(!n.same_port(&access)); // same switch, different port
@@ -56,7 +56,7 @@ fn eero_router() {
         "eero 6 EXAMPLE000000000"
     );
     assert_eq!(s(n.port_description.as_bytes()), "eth0");
-    assert_eq!(n.management_ip, [192, 168, 4, 1]); // the IPv4 one, not the IPv6 one after it
+    assert_eq!(n.management_ip, Some([192, 168, 4, 1])); // the IPv4 one, not the IPv6 one after it
     assert_eq!(
         (
             n.port_vlan,
@@ -64,7 +64,7 @@ fn eero_router() {
             n.max_frame_size,
             n.power_sourcing
         ),
-        (0, true, 0, false)
+        (None, true, None, false)
     );
     // typed view: capabilities and the link's negotiated mode (1000BASE-T full duplex)
     let bytes = unhex(EERO);
@@ -89,13 +89,13 @@ fn a_vlan_move_changes_the_attachment_but_not_the_port() {
         &M4250_ACCESS.replace("fe060080c2010005", "fe060080c2010007"),
     ))
     .unwrap();
-    assert_eq!(moved.port_vlan, 7);
+    assert_eq!(moved.port_vlan, Some(7));
     assert!(moved.port_vlan_name.is_empty()); // the frame still only names VLAN 5
     assert!(moved.same_port(&before) && !moved.same_attachment(&before));
     assert!(before.same_attachment(&Neighbor::parse(&unhex(M4250_ACCESS)).unwrap()));
     // a frame without the VLAN TLV (here: cut off before it) says nothing about the VLAN either way
     let cut = Neighbor::parse(&unhex(M4250_ACCESS)[..60]).unwrap();
-    assert_eq!(cut.port_vlan, 0);
+    assert_eq!(cut.port_vlan, None);
     assert!(cut.same_attachment(&before) && cut.same_attachment(&moved));
     assert!(
         !Neighbor::parse(&unhex(M4250_TRUNK))
@@ -147,12 +147,12 @@ fn malformed_frames_are_refused() {
             n.port_vlan,
             n.port_vlan_name.is_empty()
         ),
-        ("LAB-SWITCH", 5, true)
+        ("LAB-SWITCH", Some(5), true)
     );
     // a frame that stops after complete TLVs, with no End TLV, is accepted
     assert_eq!(
         Neighbor::parse(&good[..good.len() - 2]).unwrap().port_vlan,
-        5
+        Some(5)
     );
     // anything after the End TLV is padding and ignored
     let mut f = good.clone();
@@ -164,8 +164,8 @@ fn malformed_frames_are_refused() {
 fn other_id_forms_long_text_and_trailing_nuls() {
     let mut buf = [0u8; 600];
     let mut b = Builder::new(&mut buf, [2, 0, 0, 0, 0, 1]);
-    b.chassis_id(ChassisIdSubtype::NetworkAddress, &[1, 10, 0, 22, 202])
-        .port_id(PortIdSubtype::MacAddress, &[0xAA, 0xBB, 0xCC, 1, 2, 3])
+    b.chassis_id(ChassisId::Ipv4([10, 0, 22, 202]))
+        .port_id(PortId::Mac([0xAA, 0xBB, 0xCC, 1, 2, 3]))
         .ttl(5)
         .system_name(&[b'n'; 200])
         .port_description(b"uplink\0\0")
@@ -175,9 +175,45 @@ fn other_id_forms_long_text_and_trailing_nuls() {
     assert_eq!(s(n.chassis_id.as_bytes()), "10.0.22.202");
     assert_eq!(s(n.port_id.as_bytes()), "aa:bb:cc:01:02:03");
     assert_eq!(n.ttl, 5);
-    assert_eq!(n.system_name.as_bytes(), &[b'n'; NAME_LEN][..]); // cut to fit, not dropped
+    assert_eq!(n.system_name.as_bytes(), [b'n'; 200]);
     assert_eq!(s(n.port_description.as_bytes()), "uplink"); // terminating NULs dropped
     assert!(n.system_description.is_empty());
+}
+
+#[test]
+fn a_summary_keeps_all_text_or_as_much_as_asked() {
+    let long: Vec<u8> = (0..255).map(|i| b'a' + i % 26).collect();
+    let mut buf = [0u8; 1500];
+    let len = Builder::new(&mut buf, [2, 0, 0, 0, 0, 1])
+        .chassis_id(ChassisId::Local(&long))
+        .port_id(PortId::Local(&long))
+        .ttl(5)
+        .port_description(&long)
+        .system_name(&long)
+        .system_description(&long)
+        .finish()
+        .unwrap();
+    let frame = Frame::new(&buf[..len]).unwrap();
+    fn kept<const TEXT: usize>(n: &Neighbor<TEXT>) -> [&[u8]; 5] {
+        [
+            n.chassis_id.as_bytes(),
+            n.port_id.as_bytes(),
+            n.port_description.as_bytes(),
+            n.system_name.as_bytes(),
+            n.system_description.as_bytes(),
+        ]
+    }
+    let all = Neighbor::from_frame(&frame).unwrap();
+    assert_eq!(kept(&all), [&long[..]; 5]);
+    let cut = Neighbor::<64>::from_frame_cut(&frame).unwrap();
+    assert_eq!(kept(&cut), [&long[..64]; 5]);
+    let none = Neighbor::<0>::from_frame_cut(&frame).unwrap();
+    assert_eq!(kept(&none), [&[][..]; 5]);
+    // it is the same neighbour, whatever is kept
+    assert_eq!(
+        (cut.msap_id(), none.msap_id()),
+        (all.msap_id(), all.msap_id())
+    );
 }
 
 /// A frame from raw TLV bytes, for cases the builder (rightly) refuses to write.
@@ -254,7 +290,7 @@ fn a_tlv_in_error_is_dropped_and_the_rest_kept() {
         let n = Neighbor::from_frame(&frame).unwrap();
         assert_eq!(
             (n.ttl, n.port_vlan, n.system_name.is_empty()),
-            (120, 21, true)
+            (120, Some(21), true)
         );
     }
     // a reserved type is handed back whole and doesn't disturb anything
@@ -272,7 +308,7 @@ fn a_tlv_in_error_is_dropped_and_the_rest_kept() {
             value: [1, 2, 3]
         }))
     ));
-    assert_eq!(Neighbor::parse(&f).unwrap().port_vlan, 21);
+    assert_eq!(Neighbor::parse(&f).unwrap().port_vlan, Some(21));
     // a management address with octets left over: ignored, and nothing after it is read
     let f = raw_frame(&[
         &[0x0A, 2, b's', b'w'],
@@ -282,7 +318,7 @@ fn a_tlv_in_error_is_dropped_and_the_rest_kept() {
     let n = Neighbor::parse(&f).unwrap();
     assert_eq!(
         (s(n.system_name.as_bytes()), n.management_ip, n.port_vlan),
-        ("sw", [0; 4], 0)
+        ("sw", None, None)
     );
     // a second chassis ID, port ID or time-to-live invalidates the frame
     for dup in [
@@ -333,14 +369,15 @@ fn identity_uses_the_whole_identifiers() {
         ]
         .concat()
     };
-    let a = Neighbor::parse(&f(b'a', b'a')).unwrap();
-    assert_eq!(
-        a.chassis_id,
-        Neighbor::parse(&f(b'b', b'a')).unwrap().chassis_id
-    ); // the text digests are equal (cut at 40)...
-    assert!(!a.same_port(&Neighbor::parse(&f(b'b', b'a')).unwrap())); // ...the neighbours are not
-    assert!(!a.same_port(&Neighbor::parse(&f(b'a', b'b')).unwrap()));
-    assert!(a.same_port(&Neighbor::parse(&f(b'a', b'a')).unwrap()));
+    let read = |c, p| {
+        let f = f(c, p);
+        Neighbor::<40>::from_frame_cut(&Frame::new(&f).unwrap()).unwrap()
+    };
+    let a = read(b'a', b'a');
+    assert_eq!(a.chassis_id, read(b'b', b'a').chassis_id); // the text is equal (cut at 40)...
+    assert!(!a.same_port(&read(b'b', b'a'))); // ...the neighbours are not
+    assert!(!a.same_port(&read(b'a', b'b')));
+    assert!(a.same_port(&read(b'a', b'a')));
 }
 
 fn ours(buf: &mut [u8], ip: [u8; 4], ttl: u16) -> Result<usize, Error> {
@@ -358,8 +395,7 @@ fn ours(buf: &mut [u8], ip: [u8; 4], ttl: u16) -> Result<usize, Error> {
             b.management_mac(mac, 1);
         }
         b.mac_phy(
-            true,
-            true,
+            AutoNeg::Enabled,
             pmd::BASE_10T | pmd::BASE_10T_FULL | pmd::BASE_100TX | pmd::BASE_100TX_FULL,
             MauType::Base100TxFull,
         );
@@ -385,7 +421,7 @@ fn builds_the_frame_an_end_station_sends() {
     assert_eq!(&f[len - 2..], &[0, 0]); // End TLV last
     let n = Neighbor::parse(f).unwrap();
     assert_eq!(s(n.chassis_id.as_bytes()), "00:00:5e:00:53:02");
-    assert_eq!((n.ttl, n.management_ip), (121, [192, 168, 4, 53]));
+    assert_eq!((n.ttl, n.management_ip), (121, Some([192, 168, 4, 53])));
     assert_eq!(s(n.system_name.as_bytes()), "unit-2");
     assert_eq!(
         s(n.system_description.as_bytes()),
@@ -410,7 +446,7 @@ fn builder_edge_cases() {
     let mut buf = [0u8; 400];
     // no address yet: the MAC address stands in as the management address
     let len = ours(&mut buf, [0; 4], 120).unwrap();
-    assert_eq!(Neighbor::parse(&buf[..len]).unwrap().management_ip, [0; 4]);
+    assert_eq!(Neighbor::parse(&buf[..len]).unwrap().management_ip, None);
     let mac_tlv = [
         0x10, 14, 7, 6, 0x00, 0x00, 0x5E, 0x00, 0x53, 0x02, 2, 0, 0, 0, 1, 0,
     ];
@@ -497,12 +533,15 @@ fn builder_edge_cases() {
     );
     // other helpers round-trip through the typed view
     let len = Builder::new_to(&mut buf, NEAREST_CUSTOMER_BRIDGE, [2, 0, 0, 0, 0, 9])
-        .chassis_id(ChassisIdSubtype::LocallyAssigned, b"box")
-        .port_id(PortIdSubtype::InterfaceName, b"eth0")
+        .chassis_id(ChassisId::Local(b"box"))
+        .port_id(PortId::InterfaceName(b"eth0"))
         .ttl(60)
-        .port_vlan_id(21)
+        .port_vlan_id(VlanId::new(21).unwrap())
         .max_frame_size(1522)
-        .capabilities(capability::BRIDGE | capability::ROUTER, capability::BRIDGE)
+        .capabilities([
+            Supported::Enabled(Capability::Bridge),
+            Supported::Disabled(Capability::Router),
+        ])
         .finish()
         .unwrap();
     let f = Frame::new(&buf[..len]).unwrap();
@@ -516,6 +555,6 @@ fn builder_edge_cases() {
             n.port_vlan,
             n.max_frame_size
         ),
-        ("box", "eth0", 60, 21, 1522)
+        ("box", "eth0", 60, Some(21), Some(1522))
     );
 }

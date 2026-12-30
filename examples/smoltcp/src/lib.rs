@@ -5,10 +5,11 @@
 //! copy it into your project and change it as you need.
 //!
 //! Many Ethernet controllers drop multicast frames unless told to accept them. Add
-//! [`NEAREST_BRIDGE`](lldp_agent::lldp_wire::NEAREST_BRIDGE) to the controller's filter. Also call
-//! [`Agent::link_up`] each time the link comes up.
-use lldp_agent::Agent;
+//! [`NEAREST_BRIDGE`](lldp_agent::lldp_wire::NEAREST_BRIDGE) to the controller's filter. If the
+//! link can go down and come up between two calls of [`Tap::poll_lldp`], also call
+//! [`Agent::link_up`].
 use lldp_agent::lldp_wire::ETHERTYPE;
+use lldp_agent::{Agent, Link};
 use smoltcp::phy::{Device, DeviceCapabilities, PacketMeta, RxToken, TxToken};
 use smoltcp::time::Instant;
 
@@ -23,8 +24,7 @@ pub struct Tap<D, const N: usize> {
 
 impl<D: Device, const N: usize> Tap<D, N> {
     /// Send an announcement if one is due. Call this after each `Interface::poll`, and at least
-    /// every few hundred milliseconds even if smoltcp has nothing to do. While the device has no
-    /// room to send, old neighbours are not deleted either.
+    /// every few hundred milliseconds even if smoltcp has nothing to do.
     ///
     /// `build` gets a buffer of 512 bytes and the time to live. It writes the frame and returns its
     /// length, or `None` if it can't. The agent counts the frame as sent in both cases.
@@ -36,12 +36,16 @@ impl<D: Device, const N: usize> Tap<D, N> {
     ) {
         // Check that the device can send before asking the agent: when `poll` returns `true`, the
         // agent has already counted the frame as sent.
-        let Some(tx) = self.device.transmit(now) else {
-            return;
+        let tx = self.device.transmit(now);
+        let link = match (link_up, &tx) {
+            (false, _) => Link::Down,
+            (true, None) => Link::Busy,
+            (true, Some(_)) => Link::Up,
         };
-        if !self.agent.poll(millis(now), link_up) {
+        if !self.agent.poll(millis(now), link) {
             return;
         }
+        let Some(tx) = tx else { return };
         let mut buf = [0; 512];
         if let Some(frame) =
             build(&mut buf, self.agent.config().ttl()).and_then(|len| buf.get(..len))

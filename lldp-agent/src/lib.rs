@@ -9,9 +9,8 @@
 //! - call [`Agent::poll`] on every pass of the main loop, or every few hundred milliseconds;
 //! - when `poll` returns `true`, build a frame with [`lldp_wire::Builder`], using [`Config::ttl`]
 //!   as its time to live, and send it;
-//! - call [`Agent::link_up`] each time the link comes up;
-//! - before stopping, send a frame with a time to live of 0, so that the neighbours forget this
-//!   device at once. It may hold nothing but the chassis ID, the port ID and the time to live.
+//! - before stopping, send the frame that [`lldp_wire::Builder::shutdown`] writes, so that the
+//!   neighbours forget this device at once.
 //!
 //! The caller also supplies the time, in milliseconds since some fixed moment. It must never go
 //! backwards.
@@ -35,8 +34,9 @@
 //!   device is not added, only counted ([`Stats::drops`]). The devices already in the table stay.
 //!   Only `poll` deletes old entries, and they take up room until it does.
 //! - **The link** (9.1.6, Figure 9-2): while it is down, entries stay until they age out. When it
-//!   comes up, [`Agent::link_up`] clears the table, restores the transmit credit and makes a frame
-//!   due at once.
+//!   comes up, the devices heard before are deleted, the transmit credit is restored and a frame is
+//!   due at once. [`Agent::poll`] sees this from the [`Link`] you pass. If the link can go down and
+//!   come up between two polls, call [`Agent::link_up`].
 //! - **Sending** (9.2.5, Figure 9-3): a frame is due
 //!   - every 30 s (`msgTxInterval`);
 //!   - at once when the caller's own information changes ([`Agent::local_changed`], 9.1.1 c));
@@ -44,15 +44,19 @@
 //!     neighbour during a fast start makes a frame due at once, but doesn't restart the count.
 //! - **The transmit credit** limits how often frames go out, so that information that keeps
 //!   changing can't flood the link. Each frame uses one credit. There are at most five, and one is
-//!   added each time the clock passes a whole second.
+//!   added each second.
 //! - **Other destinations** (7.4 a)): the agent takes only frames sent to the nearest-bridge
 //!   address. It ignores and counts LLDP frames sent anywhere else.
+//! - **Only one direction** (9.2.5): with [`Config::mode`] the agent can only send or only
+//!   receive.
+//! - **Our own frames**: a loop in the network can send them back. The agent ignores them if you have
+//!   called [`Agent::set_own_id`].
 //! - **Counters**: [`Stats`] is modelled on the standard's MIB objects (`lldpV2Stats…`).
 //!
 //! # When a frame is due
 //!
 //! ```text
-//! link_up()          ─┐
+//! the link comes up  ─┐
 //! local_changed()    ─┼─> at the next poll ──────────┐
 //! a new neighbour    ─┘   (and 3 more, 1 s apart,    │
 //!                          for a new neighbour)      ├─> link up and credit left? ─> poll() = true
@@ -64,9 +68,11 @@
 //!
 //! # Where it differs from the standard
 //!
-//! - **There is no `adminStatus`**: the agent always both sends and receives. To stop, send the
-//!   frame described above and stop polling. If you start again later, waiting for `reinitDelay`
-//!   first is up to you.
+//! - **`adminStatus` can't be `disabled`, or change while the agent runs.** [`Config::mode`] has the
+//!   other three values. To stop, send the frame described above and stop polling. If you start again
+//!   later, waiting for `reinitDelay` first is up to you.
+//! - **Our own frames are ignored** once [`Agent::set_own_id`] is called. This rule is the
+//!   crate's own.
 //! - **There is no `tooManyNeighborsTimer`** (9.2.5.21): a device that was not added because the
 //!   table was full is added the next time it is heard, if there is room by then.
 //! - **Neighbours are compared by a hash** of their whole chassis and port IDs: see
@@ -77,8 +83,10 @@
 //!
 //! # Memory
 //!
-//! An `Agent<N>` keeps up to `N` neighbours in a fixed array, at about 360 bytes each, so it can
-//! live in a `static` and its memory use never changes.
+//! An `Agent<N>` keeps up to `N` neighbours in a fixed array, so it can live in a `static` and its
+//! memory use never changes. Each takes about 1.4 KB, because all its text is kept. An
+//! `Agent<N, 64>` keeps at most 64 bytes of each ID, name and description, and takes about 410 bytes
+//! for each: see [`Agent`].
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -88,9 +96,24 @@
 struct Readme;
 
 pub use lldp_wire;
-use lldp_wire::Neighbor;
+use lldp_wire::{ChassisId, MAX_TEXT_LEN, MsapId, Neighbor, PortId};
 
-/// The standard's timing variables (9.2.5), with their defaults as [`Config::DEFAULT`].
+/// Whether the agent sends, receives or does both (`adminStatus`, 9.2.5). The standard's fourth
+/// value, `disabled`, is not here: to stop, stop calling the agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Send and receive (`enabledRxTx`).
+    #[default]
+    SendAndReceive,
+    /// Only send (`enabledTxOnly`). [`Agent::receive`] ignores every frame, so the table stays empty
+    /// and there is no fast start.
+    SendOnly,
+    /// Only receive (`enabledRxOnly`). [`Agent::poll`] never returns `true`, but it still deletes old
+    /// entries, so keep calling it.
+    ReceiveOnly,
+}
+
+/// The standard's variables (9.2.5) that you can set, with their defaults as [`Config::DEFAULT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     /// `msgTxInterval`: seconds between frames (9.2.5.7).
@@ -103,6 +126,8 @@ pub struct Config {
     pub fast_count: u32,
     /// `txCreditMax`: the most frames that may go out in a burst (9.2.5.17).
     pub credit_max: u32,
+    /// `adminStatus`: whether to send, receive or both (9.2.5).
+    pub mode: Mode,
 }
 
 impl Config {
@@ -113,6 +138,7 @@ impl Config {
         fast_interval_s: lldp_wire::FAST_TX_INTERVAL_S,
         fast_count: lldp_wire::FAST_TX_COUNT,
         credit_max: lldp_wire::TX_CREDIT_MAX,
+        mode: Mode::SendAndReceive,
     };
     /// `txTTL` (9.2.5.22): the TTL to put in each frame sent, `msgTxInterval × msgTxHold + 1`
     /// seconds, at most 65535. 121 by default.
@@ -133,12 +159,12 @@ impl Default for Config {
 
 /// One device in the table.
 #[derive(Clone, Copy, Debug)]
-pub struct Entry {
+pub struct Entry<const TEXT: usize = MAX_TEXT_LEN> {
     /// What its last frame said.
-    pub neighbor: Neighbor,
-    /// The VLAN its port was last said to be in, or 0 if it has never said. A frame without a
+    pub neighbor: Neighbor<TEXT>,
+    /// The VLAN its port was last said to be in, or `None` if it has never said. A frame without a
     /// Port VLAN ID TLV doesn't erase it, so a move to another VLAN is still seen afterwards.
-    pub port_vlan: u16,
+    pub port_vlan: Option<u16>,
     /// When it was first heard, in the caller's milliseconds.
     pub first_heard_ms: u64,
     /// When the entry expires, in the caller's milliseconds. The next [`Agent::poll`] after this
@@ -146,14 +172,33 @@ pub struct Entry {
     pub expires_ms: u64,
 }
 
+/// The state of the link, for [`Agent::poll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// The link is down. Before saying so, pass on the frames received before it went down: a device
+    /// heard after this counts as heard on the new link. If only the send queue is full, use
+    /// [`Link::Busy`].
+    Down,
+    /// The link is up, and a frame can be sent now.
+    Up,
+    /// The link is up, but a frame can't be sent now, because the send queue is full, for example.
+    /// A frame that is due waits, and old neighbours are still deleted.
+    Busy,
+}
+
 /// What [`Agent::receive`] did with a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Received {
     /// Not sent to the nearest-bridge group address (7.4 a)): ignored.
     NotForUs,
+    /// Ignored, and not counted: the agent only sends ([`Mode::SendOnly`]).
+    NotReceiving,
+    /// Our own frame, sent back to us: ignored. See [`Agent::set_own_id`].
+    OwnFrame,
     /// Refused by the standard's validation (9.2.7.7): the table is unchanged.
     Invalid(lldp_wire::Error),
-    /// A new device, added to the table.
+    /// A new device, added to the table. A device heard before the link went down is new again when it
+    /// is heard after a poll with [`Link::Down`].
     Inserted,
     /// A known device, and nothing in its [`Neighbor`] has changed except perhaps the time to
     /// live. Changes to what `Neighbor` doesn't keep, such as capabilities or link speed, are not
@@ -181,7 +226,7 @@ pub enum Received {
 pub struct Stats {
     /// Frames the caller was told to send.
     pub frames_out: u32,
-    /// Frames sent to the nearest-bridge address that passed validation.
+    /// Frames sent to the nearest-bridge address that passed validation, our own included.
     pub frames_in: u32,
     /// Frames refused by validation.
     pub frames_in_errors: u32,
@@ -197,24 +242,39 @@ pub struct Stats {
     pub ageouts: u32,
 }
 
-/// The agent for one port, keeping up to `N` neighbours.
-pub struct Agent<const N: usize> {
+/// The agent for one port, keeping up to `N` neighbours, and at most `TEXT` bytes of each ID, name
+/// and description.
+///
+/// By default it keeps all the text the standard allows, 255 bytes of each. An `Agent<8>` then takes
+/// about 11 KB, and [`Agent::receive`] needs about 4.5 KB of stack. To save memory, give a smaller
+/// limit: an `Agent<8, 64>` takes 3.4 KB, and 1.2 KB of stack. `TEXT` can be up to 255. Changes to the
+/// text that is cut off are not noticed. Neighbours are still told apart, whatever the limit.
+///
+/// ```
+/// use lldp_agent::{Agent, Config};
+/// static ALL_TEXT: Agent<8> = Agent::new(Config::DEFAULT);
+/// static SHORT_TEXT: Agent<8, 64> = Agent::new(Config::DEFAULT);
+/// ```
+pub struct Agent<const N: usize, const TEXT: usize = MAX_TEXT_LEN> {
     config: Config,
-    table: [Option<Entry>; N], // entries first, in the order first heard, then `None`s
+    table: [Option<Entry<TEXT>>; N], // entries first, in the order first heard, then `None`s
     stats: Stats,
-    /// When the last frame went out, if one has since the link came up.
-    sent_ms: Option<u64>,
+    /// When the last frame went out. Not used while `now` is set, as it is until the first one.
+    sent_ms: u64,
     /// Whether a frame is due at the next poll, whatever the interval: the link came up, the
     /// caller's information changed, or a fast start began.
     now: bool,
-    fast: u32,     // frames of a fast start still to go
-    credit: u32,   // frames that may go out right now
-    credit_s: u64, // the second credit was last earned in
+    fast: u32,            // frames of a fast start still to go
+    credit: u32,          // frames that may go out right now
+    credit_ms: u64,       // when the last credit was earned: the next comes one second later
+    down_ms: Option<u64>, // when a poll first said the link was down, if it hasn't come up since
+    own: Option<MsapId>,  // the chassis and port IDs in our own frames, if we were told
 }
 
-impl<const N: usize> Agent<N> {
+impl<const N: usize, const TEXT: usize> Agent<N, TEXT> {
     /// An agent with an empty table, and a frame due at the first poll.
     pub const fn new(config: Config) -> Self {
+        const { assert!(TEXT <= MAX_TEXT_LEN) };
         Agent {
             config,
             table: [None; N],
@@ -228,11 +288,31 @@ impl<const N: usize> Agent<N> {
                 drops: 0,
                 ageouts: 0,
             },
-            sent_ms: None,
+            sent_ms: 0,
             now: true,
             fast: 0,
             credit: config.credit_max,
-            credit_s: 0,
+            credit_ms: 0,
+            down_ms: None,
+            own: None,
+        }
+    }
+
+    /// Tell the agent which chassis ID and port ID you put in your own frames. It then ignores a
+    /// frame with both of them, which is one of yours that a loop in the network or a loopback mode
+    /// has sent back. Without this, such a frame adds your own device to the table.
+    ///
+    /// Call this once before the first frame arrives, and again if either ID changes. A frame from
+    /// another port of the same device has another port ID, so it is still a neighbour.
+    pub fn set_own_id(&mut self, chassis: ChassisId, port: PortId) {
+        let own = MsapId::new(chassis, port);
+        self.own = Some(own);
+        while let Some(at) = self
+            .table
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|e| e.neighbor.msap_id() == own))
+        {
+            self.remove(at);
         }
     }
 
@@ -246,7 +326,7 @@ impl<const N: usize> Agent<N> {
     }
 
     /// The devices in the table, in the order they were first heard.
-    pub fn neighbors(&self) -> impl Iterator<Item = &Entry> {
+    pub fn neighbors(&self) -> impl Iterator<Item = &Entry<TEXT>> {
         self.table.iter().flatten()
     }
     /// How many devices are in the table.
@@ -258,12 +338,39 @@ impl<const N: usize> Agent<N> {
         self.table.first().is_none_or(Option::is_none)
     }
 
-    /// Call this each time the link comes up (9.1.6). It clears the table, because the devices
-    /// heard before may no longer be there. It also restores the transmit credit and makes a frame
-    /// due at the next poll.
+    /// The link has come up (9.1.6). This clears the table, because the devices heard before may no
+    /// longer be there. It also restores the transmit credit and makes a frame due at the next poll.
+    ///
+    /// [`Agent::poll`] does this when it is told [`Link::Down`] and then [`Link::Up`], except that it
+    /// keeps the devices heard in between. Call this only if the link may go down and come up again
+    /// between two polls, or if you would rather tell the agent yourself: then pass [`Link::Busy`]
+    /// while the link is down. Call it before the next poll, and before passing on the frames received
+    /// since.
     pub fn link_up(&mut self) {
         self.table = [None; N];
-        (self.sent_ms, self.now, self.fast, self.credit) = (None, true, 0, self.config.credit_max);
+        (self.now, self.fast, self.credit) = (true, 0, self.config.credit_max);
+        self.down_ms = None;
+    }
+
+    /// The link has come up after it was down from `down_ms`: do what [`Agent::link_up`] does, but
+    /// keep the devices heard since then, because they are on the new link. A fast start for them is
+    /// kept too.
+    fn came_up(&mut self, down_ms: u64) {
+        while let Some(at) = self.old_link_entry(down_ms) {
+            self.remove(at);
+        }
+        if self.is_empty() {
+            self.fast = 0;
+        }
+        (self.now, self.credit) = (true, self.config.credit_max);
+    }
+
+    /// The place of a device from before the link went down, if there is one. When it was first heard
+    /// tells: one that is heard again after that is taken out and added as new.
+    fn old_link_entry(&self, down_ms: u64) -> Option<usize> {
+        self.table
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|e| e.first_heard_ms <= down_ms))
     }
 
     /// Call this when the caller's own information changes, such as its address or the link's
@@ -278,8 +385,11 @@ impl<const N: usize> Agent<N> {
     /// Pass only frames of type 0x88CC. Any other is reported as [`Received::Invalid`] and counted
     /// in [`Stats::frames_in_errors`].
     pub fn receive(&mut self, frame: &[u8], now_ms: u64) -> Received {
+        if self.config.mode == Mode::SendOnly {
+            return Received::NotReceiving;
+        }
         let new = match lldp_wire::Frame::new(frame) {
-            Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame(&f),
+            Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame_cut(&f),
             Ok(_) => {
                 self.stats.frames_not_for_us = self.stats.frames_not_for_us.wrapping_add(1);
                 return Received::NotForUs;
@@ -294,11 +404,32 @@ impl<const N: usize> Agent<N> {
             }
         };
         self.stats.frames_in = self.stats.frames_in.wrapping_add(1);
-        let expires_ms = now_ms.saturating_add(u64::from(new.ttl) * 1000);
-        let at = self
+        if self.own == Some(new.msap_id()) {
+            return Received::OwnFrame;
+        }
+        let expires_ms = now_ms.saturating_add(u64::from(u32::from(new.ttl) * 1000));
+        let mut at = self
             .table
             .iter()
-            .position(|e| e.is_some_and(|e| e.neighbor.same_port(&new)));
+            .position(|e| e.as_ref().is_some_and(|e| e.neighbor.same_port(&new)));
+        // a frame that came after the link went down is from the new link: what was heard on the old
+        // one says nothing about this device, and makes room for it
+        if let Some(down_ms) = self.down_ms.filter(|ms| now_ms > *ms)
+            && new.ttl != 0
+        {
+            let old = match at {
+                Some(at) => {
+                    let entry = self.table.get(at).and_then(Option::as_ref);
+                    entry.filter(|e| e.first_heard_ms <= down_ms).map(|_| at)
+                }
+                None if self.len() == N => self.old_link_entry(down_ms),
+                None => None,
+            };
+            if let Some(old) = old {
+                self.remove(old);
+                at = None;
+            }
+        }
         match (at, new.ttl) {
             (Some(at), 0) => {
                 self.remove(at);
@@ -310,15 +441,13 @@ impl<const N: usize> Agent<N> {
                 let Some(Some(e)) = self.table.get_mut(at) else {
                     return Received::Refreshed;
                 };
-                let vlan_moved =
-                    new.port_vlan != 0 && e.port_vlan != 0 && new.port_vlan != e.port_vlan;
+                let vlan_moved = new.port_vlan.is_some()
+                    && e.port_vlan.is_some()
+                    && new.port_vlan != e.port_vlan;
                 // compare everything except the time to live
-                let mut was = e.neighbor;
-                was.ttl = new.ttl;
-                let same = was == new;
-                if new.port_vlan != 0 {
-                    e.port_vlan = new.port_vlan;
-                }
+                e.neighbor.ttl = new.ttl;
+                let same = e.neighbor == new;
+                e.port_vlan = new.port_vlan.or(e.port_vlan);
                 (e.neighbor, e.expires_ms) = (new, expires_ms);
                 if same {
                     Received::Refreshed
@@ -354,10 +483,18 @@ impl<const N: usize> Agent<N> {
     /// Delete the entries whose time to live has run out, and return whether to send a frame now.
     /// If this returns `true`, send one: the agent has already counted it as sent.
     ///
-    /// `link_up` says whether a frame can be sent now. While it is `false`, this returns `false`,
-    /// and a frame that is due stays due. Passing `true` doesn't tell the agent that the link has
-    /// just come up: call [`Agent::link_up`] for that.
-    pub fn poll(&mut self, now_ms: u64, link_up: bool) -> bool {
+    /// This returns `true` only for [`Link::Up`], and never in [`Mode::ReceiveOnly`]. Otherwise a
+    /// frame that is due stays due. When the link comes up after [`Link::Down`], the devices heard
+    /// before it went down are deleted, the transmit credit is restored, and a frame is due at
+    /// once.
+    pub fn poll(&mut self, now_ms: u64, link: Link) -> bool {
+        if link == Link::Down {
+            if self.down_ms.is_none() {
+                (self.down_ms, self.fast) = (Some(now_ms), 0);
+            }
+        } else if let Some(down_ms) = self.down_ms.take() {
+            self.came_up(down_ms);
+        }
         // delete the expired entries (9.2.7.5: rxInfoAge)
         let mut at = 0;
         while let Some(slot) = self.table.get(at) {
@@ -369,32 +506,27 @@ impl<const N: usize> Agent<N> {
                 _ => at += 1,
             }
         }
-        // add one credit for each second that has passed, up to the maximum
-        let s = now_ms / 1000;
-        if s > self.credit_s {
-            let earned = u32::try_from(s - self.credit_s).unwrap_or(u32::MAX);
-            (self.credit, self.credit_s) = (
-                self.credit
-                    .saturating_add(earned)
-                    .min(self.config.credit_max),
-                s,
-            );
+        // Add one credit for each second that has passed, up to the maximum. The time is cut to 32
+        // bits (49 days), because a 64-bit division is slow and large on a small processor.
+        let passed = u32::try_from(now_ms.saturating_sub(self.credit_ms)).unwrap_or(u32::MAX);
+        if passed >= 1000 {
+            let credit = self.credit.saturating_add(passed / 1000);
+            self.credit = credit.min(self.config.credit_max);
+            self.credit_ms = now_ms - u64::from(passed % 1000);
         }
         let interval_ms = u64::from(if self.fast > 0 {
             self.config.fast_interval_s
         } else {
             self.config.tx_interval_s
         }) * 1000;
-        let due = self.now
-            || self
-                .sent_ms
-                .is_none_or(|sent| now_ms.saturating_sub(sent) >= interval_ms);
-        if !(due && link_up && self.credit > 0) {
+        let due = self.now || now_ms.saturating_sub(self.sent_ms) >= interval_ms;
+        let may_send = link == Link::Up && self.config.mode != Mode::ReceiveOnly;
+        if !(due && may_send && self.credit > 0) {
             return false;
         }
         self.credit -= 1;
         self.fast = self.fast.saturating_sub(1);
-        (self.sent_ms, self.now) = (Some(now_ms), false);
+        (self.sent_ms, self.now) = (now_ms, false);
         self.stats.frames_out = self.stats.frames_out.wrapping_add(1);
         true
     }
@@ -402,9 +534,14 @@ impl<const N: usize> Agent<N> {
     /// Delete the entry at `at`. Those after it move up one place, which keeps them in the order
     /// first heard.
     fn remove(&mut self, at: usize) {
-        let mut moving = None;
-        for place in self.table.iter_mut().skip(at).rev() {
-            moving = core::mem::replace(place, moving);
+        let mut rest = self.table.get_mut(at..).unwrap_or_default();
+        // one swap at a time, so that no entry is copied to the stack
+        while let [here, next, ..] = rest {
+            core::mem::swap(here, next);
+            rest = rest.get_mut(1..).unwrap_or_default();
+        }
+        if let [last] = rest {
+            *last = None;
         }
     }
 }

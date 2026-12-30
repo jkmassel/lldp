@@ -15,8 +15,14 @@ fn main() {
                 String::from_utf8_lossy(n.system_name.as_bytes())
             );
             println!("port:   {}", String::from_utf8_lossy(n.port_id.as_bytes()));
-            println!("VLAN:   {}", n.port_vlan); // 0 = none, or it didn't say
-            assert_eq!((n.port_id.as_bytes(), n.port_vlan), (&b"0/12"[..], 20));
+            match n.port_vlan {
+                Some(vlan) => println!("VLAN:   {vlan}"),
+                None => println!("VLAN:   none, or it didn't say"),
+            }
+            assert_eq!(
+                (n.port_id.as_bytes(), n.port_vlan),
+                (&b"0/12"[..], Some(20))
+            );
         }
         // not LLDP, or broken in a way the standard says to refuse
         Err(e) => panic!("not a usable LLDP frame: {e:?}"),

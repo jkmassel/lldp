@@ -19,8 +19,8 @@ the controller's filter.
 ## Example
 
 ```rust
-use lldp_agent::{Agent, Config, Received};
-use lldp_agent::lldp_wire::Builder;
+use lldp_agent::{Agent, Config, Link, Received};
+use lldp_agent::lldp_wire::{Builder, ChassisId, PortId};
 
 const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 
@@ -34,9 +34,10 @@ fn on_frame(agent: &mut Agent<8>, frame: &[u8], now_ms: u64) {
 }
 
 /// Call this on every pass of the main loop, or every few hundred milliseconds. Keep calling it
-/// while the link is down, so that old neighbours are removed.
-fn on_tick(agent: &mut Agent<8>, now_ms: u64, link_up: bool, send: impl FnOnce(&[u8])) {
-    if agent.poll(now_ms, link_up) {
+/// with `Link::Down` while the link is down: old neighbours are removed, and the agent starts again
+/// when the link comes up. If only the send queue is full, use `Link::Busy`.
+fn on_tick(agent: &mut Agent<8>, now_ms: u64, link: Link, send: impl FnOnce(&[u8])) {
+    if agent.poll(now_ms, link) {
         let mut buf = [0; 256];
         let mut frame = Builder::new(&mut buf, MAC);
         frame.chassis_mac(MAC).port_mac(MAC).ttl(agent.config().ttl());
@@ -47,25 +48,24 @@ fn on_tick(agent: &mut Agent<8>, now_ms: u64, link_up: bool, send: impl FnOnce(&
     }
 }
 
-/// Call this each time the link comes up. It clears the table, and a frame is due at once.
-fn on_link_up(agent: &mut Agent<8>) {
-    agent.link_up();
-}
-
 /// Call this once before you stop, then stop calling `on_tick`. The frame tells the other end to
-/// forget this device. It has the usual chassis and port ID, a TTL of 0, and nothing else.
+/// forget this device now.
 fn on_stop(send: impl FnOnce(&[u8])) {
     let mut buf = [0; 60];
-    if let Ok(len) = Builder::new(&mut buf, MAC).chassis_mac(MAC).port_mac(MAC).ttl(0).finish() {
+    if let Ok(len) = Builder::shutdown(&mut buf, MAC, ChassisId::Mac(MAC), PortId::Mac(MAC)) {
         send(&buf[..len]);
     }
 }
 
 // room for 8 neighbours; `new` is const, so this can be a static
 let mut agent: Agent<8> = Agent::new(Config::DEFAULT);
-on_link_up(&mut agent);
+agent.set_own_id(ChassisId::Mac(MAC), PortId::Mac(MAC)); // the IDs `on_tick` sends
 let mut sent = Vec::new();
-on_tick(&mut agent, 0, true, |frame| sent = frame.to_vec());
+on_tick(&mut agent, 0, Link::Up, |frame| sent = frame.to_vec());
+
+// a loop in the network sends it back: it is not a neighbour
+on_frame(&mut agent, &sent, 0);
+assert!(agent.is_empty());
 
 // the device at the other end hears it, and then hears it stop
 let mut other: Agent<8> = Agent::new(Config::DEFAULT);
@@ -89,14 +89,30 @@ smoltcp drops LLDP frames, and the example shows how to pass them to the agent f
 - **Sending**: a frame is due every 30 seconds, and at once when you call `local_changed` because
   your own information changed. When a new neighbour appears, four are due, one second apart. At
   most five frames can go out in a burst; after that, one more each second.
+- **The link**: when it comes up again, the agent forgets the neighbours it heard before it went
+  down, and a frame is due at once. It learns this from what you pass to `poll`. If the link can go
+  down and come up between two polls, call `link_up` as well.
+- **One direction**: set `mode` in `Config` to only send or only receive.
+- **Your own frames**: a loop in the network can send them back to you. Call `set_own_id` with your
+  chassis ID and port ID, and the agent ignores them.
 - **Results**: `receive` returns what each frame did, and `stats` returns counters.
 
-An `Agent<N>` keeps its `N` neighbours in a fixed array, at about 360 bytes each.
+## Memory
+
+An `Agent<N>` keeps its `N` neighbours in a fixed array, with all the text they send: up to 255 bytes
+for each ID, name and description. You can set a lower limit when you compile, as a second number:
+
+| | RAM | Stack for `receive` (Cortex-M0) |
+| --- | --- | --- |
+| `Agent<8>`: all text | 11 KB | about 4.5 KB |
+| `Agent<8, 64>`: at most 64 bytes of each | 3.4 KB | about 1.2 KB |
+
+Longer text is cut, and a change to the part that is cut off is not noticed. Neighbours are still told
+apart by their whole IDs. A MAC address written as text needs 17 bytes.
 
 ## What it doesn't do
 
 - It handles one port. Use one `Agent` for each port.
-- It always both sends and receives. You can't turn off only one (the standard's `adminStatus`).
 - It has no SNMP MIB and doesn't work with IEEE 802.1X.
 
 The crate documentation explains each of these with the clause of the standard, and lists where the

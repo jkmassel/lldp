@@ -40,7 +40,7 @@ impl ChassisIdSubtype {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::ChassisComponent => 1,
             Self::InterfaceAlias => 2,
@@ -90,7 +90,7 @@ impl PortIdSubtype {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::InterfaceAlias => 1,
             Self::PortComponent => 2,
@@ -128,7 +128,7 @@ impl AddressFamily {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::Ipv4 => 1,
             Self::Ipv6 => 2,
@@ -161,7 +161,7 @@ impl InterfaceNumbering {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u8 {
+    pub const fn number(self) -> u8 {
         match self {
             Self::Unknown => 1,
             Self::IfIndex => 2,
@@ -207,7 +207,7 @@ impl MauType {
         }
     }
     /// The number to put in a frame.
-    pub fn number(self) -> u16 {
+    pub const fn number(self) -> u16 {
         match self {
             Self::Unknown => 0,
             Self::Base10THalf => 10,
@@ -285,7 +285,100 @@ pub mod dot3 {
     pub const MAX_FRAME_SIZE: u8 = 4;
 }
 
-/// System capability bits (Capabilities TLV).
+/// A VLAN number that a port can be in: 1 to 4094.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord, Hash)]
+pub struct VlanId(u16);
+impl VlanId {
+    /// `None` if `vlan` is 0 or over 4094.
+    pub const fn new(vlan: u16) -> Option<Self> {
+        if vlan >= 1 && vlan <= 4094 {
+            Some(VlanId(vlan))
+        } else {
+            None
+        }
+    }
+    /// The number.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// Whether a port negotiates its speed and duplex with the other end.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum AutoNeg {
+    /// The port can't.
+    Unsupported,
+    /// It can, but this is turned off.
+    Disabled,
+    /// It can, and does.
+    Enabled,
+}
+impl AutoNeg {
+    /// Its bits in a frame, from [`autoneg`].
+    pub const fn bits(self) -> u8 {
+        match self {
+            Self::Unsupported => 0,
+            Self::Disabled => autoneg::SUPPORTED,
+            Self::Enabled => autoneg::SUPPORTED | autoneg::ENABLED,
+        }
+    }
+}
+
+/// Something a device can do (Table 8-4), for [`Builder::capabilities`](crate::Builder::capabilities).
+///
+/// "Station only" is not here, because it can't be combined with the others: use
+/// [`Builder::station_only`](crate::Builder::station_only).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Capability {
+    /// Something not listed here.
+    Other,
+    /// Repeater.
+    Repeater,
+    /// Bridge (a switch).
+    Bridge,
+    /// Wireless access point.
+    WlanAp,
+    /// Router.
+    Router,
+    /// Telephone.
+    Telephone,
+    /// DOCSIS cable device.
+    Docsis,
+    /// C-VLAN component of a bridge.
+    CVlan,
+    /// S-VLAN component of a bridge.
+    SVlan,
+    /// Two-port MAC relay.
+    Tpmr,
+}
+impl Capability {
+    /// Its bit in a received frame, from [`capability`].
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::Other => capability::OTHER,
+            Self::Repeater => capability::REPEATER,
+            Self::Bridge => capability::BRIDGE,
+            Self::WlanAp => capability::WLAN_AP,
+            Self::Router => capability::ROUTER,
+            Self::Telephone => capability::TELEPHONE,
+            Self::Docsis => capability::DOCSIS,
+            Self::CVlan => capability::C_VLAN,
+            Self::SVlan => capability::S_VLAN,
+            Self::Tpmr => capability::TPMR,
+        }
+    }
+}
+
+/// A capability the device has, and whether it is turned on.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Supported {
+    /// The device can do this, and it is on.
+    Enabled(Capability),
+    /// The device can do this, but it is off.
+    Disabled(Capability),
+}
+
+/// System capability bits in a received Capabilities TLV.
 pub mod capability {
     /// Something not listed here.
     pub const OTHER: u16 = 0x0001;

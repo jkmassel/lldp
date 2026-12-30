@@ -2,7 +2,7 @@
 //!
 //!     cargo run -p lldp-agent --example main_loop
 use lldp_agent::lldp_wire::Builder;
-use lldp_agent::{Agent, Config, Received};
+use lldp_agent::{Agent, Config, Link, Received};
 
 struct Device {
     mac: [u8; 6],
@@ -28,7 +28,7 @@ impl Device {
             println!("{now_ms:>5} ms  {}: a new neighbour", self.name);
         }
         // true = send one now; the agent has already counted it as sent
-        if !self.agent.poll(now_ms, true) {
+        if !self.agent.poll(now_ms, Link::Up) {
             return None;
         }
         println!("{now_ms:>5} ms  {}: announces itself", self.name);
@@ -59,11 +59,10 @@ fn main() {
 
     // pull the cable: the neighbour is deleted when its time to live runs out
     let later = 40_000 + 121_000;
-    unit.agent.poll(later, false);
+    unit.agent.poll(later, Link::Down);
     assert!(unit.agent.is_empty());
 
-    // plug it in again: tell the agent, and a frame is due at once
-    unit.agent.link_up();
+    // plug it in again: a frame is due at once
     assert!(unit.step(None, later + 100).is_some());
     println!("counters: {:?}", unit.agent.stats());
 }
