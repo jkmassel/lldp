@@ -24,10 +24,12 @@
 //!
 //! # Reading and writing
 //!
-//! There are three ways to read a frame:
+//! There are four ways to read a frame:
 //! - [`Neighbor`] is a summary of one frame: which device sent it, from which port, in which VLAN.
 //!   It is a copy, with a fixed size. Start here.
 //! - [`Frame::tlvs`] gives you every TLV in a frame, as bytes.
+//! - [`Frame::network_policy`] is the VLAN and priority that a switch gives a phone or a camera
+//!   (LLDP-MED).
 //! - [`RawTlv::decode`] and [`Org::decode`] turn the TLVs this crate knows into typed fields.
 //!
 //! To write a frame, use [`Builder`].
@@ -84,14 +86,16 @@ struct Readme;
 mod build;
 mod codes;
 mod neighbor;
+mod policy;
 mod power;
 mod tlv;
 
 pub use build::Builder;
 pub use codes::{AddressFamily, ChassisIdSubtype, InterfaceNumbering, MauType, PortIdSubtype};
 pub use codes::{AutoNeg, Capability, Supported, VlanId};
-pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, oui, pmd, protocol_vlan};
+pub use codes::{autoneg, capability, dot1, dot3, kind, mdi_power, med, oui, pmd, protocol_vlan};
 pub use neighbor::{MAX_TEXT_LEN, MsapId, Neighbor, Text, VLAN_NAME_LEN};
+pub use policy::{Application, Dscp, MedCapabilities, MedDevice, NetworkPolicy, VlanPriority};
 pub use power::{
     DllPower, PdClass, PdPower, PdSource, PowerExt, PowerPriority, PowerSource, PowerType,
     PowerValue,

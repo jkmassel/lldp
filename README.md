@@ -27,6 +27,7 @@ Add `lldp-agent` when a device should take part in LLDP itself:
   neighbours;
 - a server or router that keeps track of what is connected to each of its ports;
 - a camera or access point that asks the switch for more power over the cable (PoE);
+- a phone or video device that learns from the switch which VLAN and priorities to use (LLDP-MED);
 - a device that sets itself up according to the switch port or VLAN it is plugged into.
 
 ## Use
@@ -68,6 +69,7 @@ There are more examples. Run one with `cargo run -p <crate> --example <name>`:
 | [`lldp-wire`: `lldp_dump`](lldp-wire/examples/lldp_dump.rs) | the LLDP frames in a pcap file (add `-- file.pcap`) |
 | [`lldp-agent`: `main_loop`](lldp-agent/examples/main_loop.rs) | receiving and sending, from a device's main loop |
 | [`lldp-agent`: `poe`](lldp-agent/examples/poe.rs) | asking the switch for more power over the cable, and waiting for the answer |
+| [`lldp-agent`: `voice_vlan`](lldp-agent/examples/voice_vlan.rs) | learning from the switch which VLAN and priorities to use for voice |
 | [`examples/smoltcp`](examples/smoltcp/src/lib.rs) | the agent beside the smoltcp IP stack (`cargo run -p example-smoltcp`; needs Rust 1.91) |
 
 `cargo doc --open` builds the full documentation.
@@ -80,7 +82,8 @@ minimum counts as a minor version change. Changes are listed in [CHANGELOG.md](C
 What the crates don't do:
 
 - send or receive anything themselves: there is no daemon and no socket code;
-- decode LLDP-MED, DCBX or vendors' own fields: you get those as bytes;
+- decode DCBX, vendors' own fields, or LLDP-MED other than its capabilities and network policy: you
+  get those as bytes;
 - provide the SNMP MIB, or work with IEEE 802.1X;
 - handle more than one port per `Agent`: use one for each port.
 

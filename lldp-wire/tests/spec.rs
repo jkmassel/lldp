@@ -2466,3 +2466,200 @@ fn c9_2_7_7_1_an_msap_id_is_the_same_from_the_ids_and_from_the_frame() {
         }
     }
 }
+
+// LLDP-MED (ANSI/TIA-1057). The tests named `med10_2_2` are for its clause 10.2.2.
+const MED: [u8; 3] = [0x00, 0x12, 0xBB]; // 10.1
+fn med_caps(bits: u16, device: u8) -> Vec<u8> {
+    let [a, b] = bits.to_be_bytes();
+    org(MED, 1, &[a, b, device])
+}
+fn policy_of(optional: &[Vec<u8>], application: Application) -> Option<NetworkPolicy> {
+    let f = lldpdu(optional);
+    Frame::new(&f).unwrap().network_policy(application)
+}
+const APPLICATIONS: [Application; 8] = [
+    Application::Voice,
+    Application::VoiceSignaling,
+    Application::GuestVoice,
+    Application::GuestVoiceSignaling,
+    Application::SoftphoneVoice,
+    Application::VideoConferencing,
+    Application::StreamingVideo,
+    Application::VideoSignaling,
+];
+
+#[test]
+fn med10_2_2_capabilities() {
+    let read = |optional: &[Vec<u8>]| {
+        let f = lldpdu(optional);
+        Frame::new(&f).unwrap().med_capabilities()
+    };
+    assert_eq!(read(&[]), None);
+    // Table 11: 0 is "not defined", 5 and above are reserved
+    for number in 0..=255u8 {
+        let device = match number {
+            1 => Some(MedDevice::Endpoint),
+            2 => Some(MedDevice::MediaEndpoint),
+            3 => Some(MedDevice::CommunicationEndpoint),
+            4 => Some(MedDevice::NetworkConnectivity),
+            _ => None,
+        };
+        let supported = 0x8021;
+        let want = MedCapabilities { device, supported };
+        assert_eq!(read(&[med_caps(0x8021, number)]), Some(want));
+        if let Some(d) = device {
+            assert_eq!(d.number(), number);
+        }
+    }
+    // too short: there is no LLDP-MED here, but the rest of the frame counts
+    assert_eq!(read(&[org(MED, 1, &[0, 3])]), None);
+    assert!(Neighbor::parse(&lldpdu(&[org(MED, 1, &[0, 3])])).is_ok());
+    // Table 10
+    use med::*;
+    let bits = [
+        SUPPORTS_CAPABILITIES,
+        SUPPORTS_NETWORK_POLICY,
+        SUPPORTS_LOCATION,
+        SUPPORTS_POWER_PSE,
+        SUPPORTS_POWER_PD,
+        SUPPORTS_INVENTORY,
+    ];
+    assert_eq!(bits, [0x01, 0x02, 0x04, 0x08, 0x10, 0x20]);
+}
+
+#[test]
+fn med10_2_3_network_policy() {
+    // Figure 7: the application, then U, T, X, the VLAN (12 bits), the priority (3), the DSCP (6)
+    let read = |bits: [u8; 3]| {
+        let policy = org(MED, 2, &[1, bits[0], bits[1], bits[2]]);
+        policy_of(&[med_caps(3, 4), policy], Application::Voice)
+    };
+    let dscp = |n| Dscp::new(n).unwrap();
+    let priority = |n| VlanPriority::new(n).unwrap();
+    for (vlan, p, d) in [(1, 0, 0), (100, 5, 46), (2730, 2, 21), (4094, 7, 63)] {
+        let bits: u32 = 1 << 22 | vlan << 9 | p << 6 | d;
+        let [_, a, b, c] = bits.to_be_bytes();
+        let want = NetworkPolicy::Tagged {
+            vlan: VlanId::new(vlan as u16).unwrap(),
+            priority: priority(p as u8),
+            dscp: dscp(d as u8),
+        };
+        assert_eq!(read([a, b, c]), Some(want));
+        assert_eq!(read([a | 0x20, b, c]), Some(want), "X is ignored");
+    }
+    // VLAN 100, priority 5, DSCP 46, worked out by hand
+    assert_eq!(
+        read([0x40, 0xC9, 0x6E]),
+        Some(NetworkPolicy::Tagged {
+            vlan: VlanId::new(100).unwrap(),
+            priority: priority(5),
+            dscp: dscp(46)
+        })
+    );
+    // Table 13: VLAN 0 is a tag with only a priority, and 4095 is reserved
+    assert_eq!(
+        read([0x40, 0x01, 0x6E]),
+        Some(NetworkPolicy::PriorityTagged {
+            priority: priority(5),
+            dscp: dscp(46)
+        })
+    );
+    assert_eq!(read([0x5F, 0xFF, 0x6E]), None);
+    // 10.2.3.3: untagged, so the VLAN and the priority are ignored
+    let untagged = NetworkPolicy::Untagged { dscp: dscp(46) };
+    assert_eq!(read([0x00, 0xC9, 0x6E]), Some(untagged));
+    assert_eq!(read([0x1F, 0xFF, 0xEE]), Some(untagged));
+    // 10.2.3.2: unknown, so everything else is ignored
+    for bits in [[0x80, 0, 0], [0xC0, 0xC9, 0x6E], [0xFF, 0xFF, 0xFF]] {
+        assert_eq!(read(bits), Some(NetworkPolicy::Unknown));
+    }
+    assert_eq!((VlanPriority::new(8), Dscp::new(64)), (None, None));
+}
+
+#[test]
+fn med10_2_3_1_each_application_has_its_own_policy() {
+    let mut all = vec![med_caps(3, 4)];
+    all.extend((1..=9u8).map(|n| org(MED, 2, &[n, 0, 0, n])));
+    for (n, app) in (1..).zip(APPLICATIONS) {
+        assert_eq!(app.number(), n);
+        let dscp = Dscp::new(n).unwrap();
+        let want = Some(NetworkPolicy::Untagged { dscp });
+        assert_eq!(policy_of(&all, app), want);
+        assert_eq!(policy_of(&all[..n as usize], app), None, "not listed");
+    }
+}
+
+#[test]
+fn med11_4_nothing_counts_before_the_capabilities_tlv() {
+    let voice = org(MED, 2, &[1, 0, 0, 46]);
+    let some = policy_of(&[med_caps(3, 4), voice.clone()], Application::Voice);
+    assert!(some.is_some());
+    for optional in [
+        vec![voice.clone(), med_caps(3, 4)],
+        vec![voice.clone()],
+        vec![org(MED, 1, &[0, 3]), voice.clone()], // capabilities too short to count
+        vec![med_caps(3, 4), org([0, 0x12, 0x0F], 2, &[1, 0, 0, 46])], // another organisation
+        vec![med_caps(3, 4), org(MED, 2, &[1, 0, 0])], // too short
+    ] {
+        assert_eq!(policy_of(&optional, Application::Voice), None);
+    }
+    // other TLVs may come between, and octets after the fields are ignored
+    let longer = org(MED, 2, &[1, 0, 0, 46, 9, 9]);
+    let between = [med_caps(3, 4), tlv(5, b"switch"), longer];
+    assert_eq!(policy_of(&between, Application::Voice), some);
+    // a frame that is invalid as a whole, even because of something later in it, says nothing
+    let bad = lldpdu(&[med_caps(3, 4), voice.clone(), ttl(9)]);
+    let bad = Frame::new(&bad).unwrap();
+    assert_eq!(bad.network_policy(Application::Voice), None);
+    assert_eq!(bad.med_capabilities(), None);
+    // and neither does a shutdown
+    let stop = frame(&[chassis(), port(), ttl(0), med_caps(3, 4), voice, end()]);
+    let stop = Frame::new(&stop).unwrap();
+    assert_eq!(stop.network_policy(Application::Voice), None);
+}
+
+#[test]
+fn med10_2_what_the_builder_sends() {
+    use NetworkPolicy::*;
+    let dscp = Dscp::new(46).unwrap();
+    let priority = VlanPriority::new(5).unwrap();
+    let vlan = VlanId::new(100).unwrap();
+    let tagged = Tagged {
+        vlan,
+        priority,
+        dscp,
+    };
+    let policies = [
+        (Application::Voice, tagged),
+        (
+            Application::VoiceSignaling,
+            PriorityTagged { priority, dscp },
+        ),
+        (Application::Voice, Unknown), // a second one for the same application: not sent
+        (Application::StreamingVideo, Untagged { dscp }),
+        (Application::VideoSignaling, Unknown),
+    ];
+    let f = built(|b| {
+        mandatory(b);
+        b.med(MedDevice::CommunicationEndpoint, policies);
+    });
+    let want = lldpdu(&[
+        med_caps(3, 3),
+        org(MED, 2, &[1, 0x40, 0xC9, 0x6E]),
+        org(MED, 2, &[2, 0x40, 0x01, 0x6E]),
+        org(MED, 2, &[7, 0x00, 0x00, 0x2E]),
+        org(MED, 2, &[8, 0x80, 0x00, 0x00]),
+    ]);
+    let f = f.unwrap();
+    assert_eq!(f[HEADER_LEN..], want[HEADER_LEN..]);
+    let f = Frame::new(&f).unwrap();
+    assert_eq!(f.network_policy(Application::Voice), Some(tagged));
+    // class I may send only the capabilities
+    let f = built(|b| {
+        mandatory(b);
+        b.med(MedDevice::Endpoint, []);
+    });
+    let mut want = lldpdu(&[med_caps(3, 1)]);
+    want.resize(want.len().max(60), 0);
+    assert_eq!(f.unwrap()[HEADER_LEN..], want[HEADER_LEN..]);
+}

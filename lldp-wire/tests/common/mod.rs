@@ -2,7 +2,7 @@
 //! crate reads from each LLDP frame, one line per TLV, in a form that is easy to diff and to
 //! compare with tcpdump's own decode (tools/compare_tcpdump.py).
 #![allow(dead_code)]
-use lldp_wire::{ChassisId, Frame, Neighbor, OrgTlv, PortId, Tlv};
+use lldp_wire::{Application, ChassisId, Frame, Neighbor, OrgTlv, PortId, Tlv};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -238,6 +238,24 @@ pub fn digest(frame: &[u8]) -> String {
             txt(n.port_description.as_bytes()), ip[0], ip[1], ip[2], ip[3],
             n.port_vlan.unwrap_or(0), txt(n.port_vlan_name.as_bytes()), n.max_frame_size.unwrap_or(0), n.power_sourcing),
     }.unwrap();
+    if let Some(c) = f.med_capabilities() {
+        write!(s, "  med: {:?} 0x{:04x}", c.device, c.supported).unwrap();
+        for app in [
+            Application::Voice,
+            Application::VoiceSignaling,
+            Application::GuestVoice,
+            Application::GuestVoiceSignaling,
+            Application::SoftphoneVoice,
+            Application::VideoConferencing,
+            Application::StreamingVideo,
+            Application::VideoSignaling,
+        ] {
+            if let Some(policy) = f.network_policy(app) {
+                write!(s, " {app:?}={policy:?}").unwrap();
+            }
+        }
+        s.push('\n');
+    }
     s
 }
 

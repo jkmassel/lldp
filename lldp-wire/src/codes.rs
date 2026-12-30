@@ -251,8 +251,50 @@ pub mod oui {
     pub const IEEE_8021: [u8; 3] = [0x00, 0x80, 0xC2];
     /// IEEE 802.3: subtypes in [`dot3`](crate::dot3).
     pub const IEEE_8023: [u8; 3] = [0x00, 0x12, 0x0F];
-    /// TIA's LLDP-MED. This crate hands its TLVs back undecoded.
+    /// TIA's LLDP-MED: subtypes in [`med`](mod@crate::med).
     pub const TIA_MED: [u8; 3] = [0x00, 0x12, 0xBB];
+}
+
+/// LLDP-MED (ANSI/TIA-1057): the subtypes of its TLVs, and the bits of its Capabilities TLV.
+///
+/// This crate reads and writes the first two: see [`Frame::network_policy`](crate::Frame) and
+/// [`Builder::med`](crate::Builder::med). For the others, use [`Org`](crate::Org).
+pub mod med {
+    /// LLDP-MED Capabilities.
+    pub const CAPABILITIES: u8 = 1;
+    /// Network Policy.
+    pub const NETWORK_POLICY: u8 = 2;
+    /// Location Identification.
+    pub const LOCATION: u8 = 3;
+    /// Extended Power-via-MDI.
+    pub const EXTENDED_POWER: u8 = 4;
+    /// Inventory: hardware revision.
+    pub const HARDWARE_REVISION: u8 = 5;
+    /// Inventory: firmware revision.
+    pub const FIRMWARE_REVISION: u8 = 6;
+    /// Inventory: software revision.
+    pub const SOFTWARE_REVISION: u8 = 7;
+    /// Inventory: serial number.
+    pub const SERIAL_NUMBER: u8 = 8;
+    /// Inventory: manufacturer.
+    pub const MANUFACTURER: u8 = 9;
+    /// Inventory: model.
+    pub const MODEL: u8 = 10;
+    /// Inventory: asset ID.
+    pub const ASSET_ID: u8 = 11;
+
+    /// Supports the Capabilities TLV.
+    pub const SUPPORTS_CAPABILITIES: u16 = 1 << 0;
+    /// Supports network policies.
+    pub const SUPPORTS_NETWORK_POLICY: u16 = 1 << 1;
+    /// Supports location identification.
+    pub const SUPPORTS_LOCATION: u16 = 1 << 2;
+    /// Supports extended power, as the supplying device.
+    pub const SUPPORTS_POWER_PSE: u16 = 1 << 3;
+    /// Supports extended power, as the powered device.
+    pub const SUPPORTS_POWER_PD: u16 = 1 << 4;
+    /// Supports the inventory TLVs.
+    pub const SUPPORTS_INVENTORY: u16 = 1 << 5;
 }
 
 /// Subtypes of the IEEE 802.1 organisationally specific TLVs (802.1Q Annex D).

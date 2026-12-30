@@ -47,6 +47,8 @@ An LLDP frame is a list of TLVs. A TLV is one field: its type, its length and it
 - `RawTlv::decode()` and `Org::decode()` turn a TLV into typed fields. They know the basic TLVs, the
   main IEEE 802.1 ones (such as port VLAN and VLAN names) and the main IEEE 802.3 ones (link speed,
   PoE, link aggregation, frame size). You get everything else as bytes.
+- `Frame::network_policy()` reads the VLAN and priorities that a switch gives a phone or a video
+  device for their traffic (LLDP-MED). `Neighbor` doesn't keep these.
 - `Builder` writes a frame into a buffer. With `power_pd`, a device powered over the cable tells the
   switch how much power it needs.
 
