@@ -2,7 +2,7 @@
 
 Both crates share a version number and follow [Semantic Versioning](https://semver.org).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-29)
 
 - Breaking: `Builder::capabilities` takes a list of `Supported::Enabled(…)` and
   `Supported::Disabled(…)` instead of two numbers, so a capability can't be enabled without being
