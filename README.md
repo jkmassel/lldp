@@ -32,8 +32,8 @@ Add `lldp-agent` when a device should take part in LLDP itself:
 
 ```toml
 [dependencies]
-lldp-wire = { git = "https://github.com/jkmassel/lldp", tag = "v0.2.0" }
-lldp-agent = { git = "https://github.com/jkmassel/lldp", tag = "v0.2.0" }
+lldp-wire = "0.2"
+lldp-agent = "0.2"
 ```
 
 If you use `lldp-agent`, you can leave out the `lldp-wire` line: the agent includes it as
@@ -72,9 +72,8 @@ There are more examples. Run one with `cargo run -p <crate> --example <name>`:
 
 ## Status
 
-This is version 0.2, and the API may still change. The crates are not on crates.io yet. They need
-Rust 1.88 or later; raising that minimum counts as a minor version change. Changes are listed in
-[CHANGELOG.md](CHANGELOG.md).
+This is version 0.2, and the API may still change. The crates need Rust 1.88 or later; raising that
+minimum counts as a minor version change. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 What the crates don't do:
 

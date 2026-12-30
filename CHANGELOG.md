@@ -2,6 +2,14 @@
 
 Both crates share a version number and follow [Semantic Versioning](https://semver.org).
 
+## 0.2.1 (2026-12-29)
+
+The first version on crates.io. The code of the crates is the same as in 0.2.0.
+
+- The examples are safer to copy: a bad frame doesn't cause a panic, names from the network are
+  escaped before they are printed, and `main_loop` shows a full send queue, a changed name and a
+  clean stop.
+
 ## 0.2.0 (2026-12-29)
 
 - Breaking: `Builder::capabilities` takes a list of `Supported::Enabled(…)` and
