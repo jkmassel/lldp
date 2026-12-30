@@ -9,12 +9,8 @@ fn main() {
 
     match Neighbor::parse(&frame) {
         Ok(n) => {
-            // names are bytes, as sent: usually UTF-8, but not always
-            println!(
-                "switch: {}",
-                String::from_utf8_lossy(n.system_name.as_bytes())
-            );
-            println!("port:   {}", String::from_utf8_lossy(n.port_id.as_bytes()));
+            println!("switch: {}", printable(n.system_name.as_bytes()));
+            println!("port:   {}", printable(n.port_id.as_bytes()));
             match n.port_vlan {
                 Some(vlan) => println!("VLAN:   {vlan}"),
                 None => println!("VLAN:   none, or it didn't say"),
@@ -24,9 +20,16 @@ fn main() {
                 (&b"0/12"[..], Some(20))
             );
         }
-        // not LLDP, or broken in a way the standard says to refuse
-        Err(e) => panic!("not a usable LLDP frame: {e:?}"),
+        // Not LLDP, or broken in a way the standard says to refuse. Anyone on the network can send
+        // such a frame, so don't panic: ignore it.
+        Err(e) => println!("ignored: {e:?}"),
     }
+}
+
+/// Names are bytes, as sent: usually UTF-8, but not always. Anyone can send any name, so control
+/// characters, which could change what a terminal shows, are escaped.
+fn printable(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).escape_debug().to_string()
 }
 
 /// A stand-in for the driver: a frame such as a switch sends.

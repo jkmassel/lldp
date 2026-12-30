@@ -9,14 +9,18 @@ const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 
 fn announcement(buf: &mut [u8]) -> Result<usize, Error> {
     let mut frame = Builder::new(buf, MAC);
-    // these three first, in this order: the standard requires them
+    // These three first, in this order: the standard requires them. If the device has several
+    // ports, give all of them the same chassis ID, and each its own port ID. With `lldp-agent`, the
+    // time to live is `agent.config().ttl()`.
     frame.chassis_mac(MAC).port_mac(MAC).ttl(DEFAULT_TTL_S);
-    // the rest is optional, in any order
+    // The rest is optional, in any order. Everyone on the link can read it, so leave out what they
+    // shouldn't know. The address, speed and duplex are fixed here: a real device gives its current
+    // ones.
     frame
         .system_name(b"unit-1")
         .system_description(b"Example sensor, version 1.2.3")
         .station_only()
-        .management_ipv4([192, 0, 2, 53], 1)
+        .management_ipv4([192, 0, 2, 53], 1) // 1: the number of this interface
         .mac_phy(
             AutoNeg::Enabled,
             pmd::BASE_100TX | pmd::BASE_100TX_FULL,

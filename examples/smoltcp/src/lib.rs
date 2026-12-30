@@ -8,21 +8,25 @@
 //! [`NEAREST_BRIDGE`](lldp_agent::lldp_wire::NEAREST_BRIDGE) to the controller's filter. If the
 //! link can go down and come up between two calls of [`Tap::poll_lldp`], also call
 //! [`Agent::link_up`].
-use lldp_agent::lldp_wire::ETHERTYPE;
+//!
+//! Call [`Agent::set_own_id`] with the IDs in your frames, and [`Agent::local_changed`] when what you
+//! announce changes, such as when DHCP gives you an address.
+use lldp_agent::lldp_wire::{ETHERTYPE, MAX_TEXT_LEN};
 use lldp_agent::{Agent, Link};
 use smoltcp::phy::{Device, DeviceCapabilities, PacketMeta, RxToken, TxToken};
 use smoltcp::time::Instant;
 
 /// Wraps a device and shows the agent each LLDP frame it receives. Every frame, LLDP included,
-/// still goes on to smoltcp unchanged.
-pub struct Tap<D, const N: usize> {
+/// still goes on to smoltcp unchanged. `N` and `TEXT` are the agent's: how many neighbours to keep,
+/// and how much of their text.
+pub struct Tap<D, const N: usize, const TEXT: usize = MAX_TEXT_LEN> {
     /// The device itself.
     pub device: D,
     /// The agent on this port.
-    pub agent: Agent<N>,
+    pub agent: Agent<N, TEXT>,
 }
 
-impl<D: Device, const N: usize> Tap<D, N> {
+impl<D: Device, const N: usize, const TEXT: usize> Tap<D, N, TEXT> {
     /// Send an announcement if one is due. Call this after each `Interface::poll`, and at least
     /// every few hundred milliseconds even if smoltcp has nothing to do.
     ///
@@ -55,9 +59,9 @@ impl<D: Device, const N: usize> Tap<D, N> {
     }
 }
 
-impl<D: Device, const N: usize> Device for Tap<D, N> {
+impl<D: Device, const N: usize, const TEXT: usize> Device for Tap<D, N, TEXT> {
     type RxToken<'a>
-        = TapRx<'a, D::RxToken<'a>, N>
+        = TapRx<'a, D::RxToken<'a>, N, TEXT>
     where
         Self: 'a;
     type TxToken<'a>
@@ -85,13 +89,13 @@ impl<D: Device, const N: usize> Device for Tap<D, N> {
 }
 
 /// A received frame that the agent sees before smoltcp does.
-pub struct TapRx<'a, R, const N: usize> {
+pub struct TapRx<'a, R, const N: usize, const TEXT: usize> {
     rx: R,
-    agent: &'a mut Agent<N>,
+    agent: &'a mut Agent<N, TEXT>,
     now: Instant,
 }
 
-impl<R: RxToken, const N: usize> RxToken for TapRx<'_, R, N> {
+impl<R: RxToken, const N: usize, const TEXT: usize> RxToken for TapRx<'_, R, N, TEXT> {
     fn consume<T, F: FnOnce(&[u8]) -> T>(self, f: F) -> T {
         self.rx.consume(|frame| {
             if frame.get(12..14) == Some(&ETHERTYPE[..]) {

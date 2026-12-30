@@ -22,7 +22,9 @@ fn announcement(buf: &mut [u8], ttl: u16) -> Option<usize> {
 }
 
 fn main() {
-    let mut device: Tap<_, 8> = Tap {
+    // Keep at most 64 bytes of each name. No `set_own_id` here, because the agent would then ignore the
+    // frames that the loopback device returns: a real device should call it.
+    let mut device: Tap<_, 8, 64> = Tap {
         device: Loopback::new(Medium::Ethernet),
         agent: Agent::new(Config::DEFAULT),
     };
@@ -38,7 +40,7 @@ fn main() {
 
     for entry in device.agent.neighbors() {
         println!(
-            "heard {}",
+            "heard {:?}",
             String::from_utf8_lossy(entry.neighbor.system_name.as_bytes())
         );
     }

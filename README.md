@@ -48,7 +48,8 @@ use lldp_wire::Neighbor;
 fn print_neighbor(frame: &[u8]) {
     if let Ok(n) = Neighbor::parse(frame) {
         let text = |t| String::from_utf8_lossy(t).into_owned();
-        println!("{} port {}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()));
+        // `{:?}` escapes control characters: anyone can send any name
+        println!("{:?} port {:?}", text(n.system_name.as_bytes()), text(n.port_id.as_bytes()));
         if let Some(vlan) = n.port_vlan {
             println!("VLAN {vlan}");
         }
@@ -94,7 +95,9 @@ The tests follow IEEE Std 802.1AB-2016 rule by rule.
 was not checked. CI also checks the crates against other software:
 
 - the parser reads captures from the tests of tcpdump, lldpd, Wireshark and Zeek, and about 220,000
-  damaged copies of them;
+  damaged copies of them. The captures are downloaded for the tests, and are not part of this
+  repository or the crates: [`SOURCES.txt`](lldp-wire/testdata/SOURCES.txt) lists them and their
+  licences;
 - [`compare_tcpdump.py`](lldp-wire/tools/compare_tcpdump.py) compares what we read from those
   captures with what tcpdump reads;
 - [`interop_lldpd.py`](lldp-wire/tools/interop_lldpd.py) exchanges frames with a running lldpd.
