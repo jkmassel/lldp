@@ -41,6 +41,25 @@ fn announcement(buf: &mut [u8]) -> Result<usize, Error> {
     frame.finish()
 }
 
+/// The same device with a type 3 power circuit, when the switch is type 3 or 4: it asks for 51 W,
+/// and has been allowed 25.5 W so far.
+fn type3_request(buf: &mut [u8]) -> Result<usize, Error> {
+    Builder::new(buf, MAC)
+        .chassis_mac(MAC)
+        .port_mac(MAC)
+        .ttl(DEFAULT_TTL_S)
+        .system_name(b"unit-1")
+        .power_pd_extended(&PdPower {
+            class: PdClass::Type3Class6,
+            source: PdSource::Pse,
+            four_pair: true,
+            priority: PowerPriority::High,
+            requested: PowerValue::new(510).expect("51 W is in range"),
+            allocated: 255,
+        })
+        .finish()
+}
+
 fn main() {
     let mut buf = [0; 256];
     let len = announcement(&mut buf).expect("fits, and follows the standard's rules");
@@ -50,6 +69,9 @@ fn main() {
         Neighbor::parse(frame).unwrap().management_ip,
         Some([192, 0, 2, 53])
     );
+
+    let len = type3_request(&mut buf).expect("fits, and follows the standard's rules");
+    println!("type3_request: {:02x?}", &buf[..len]);
 
     // before the device stops: this tells the other end to forget it now. The IDs are the ones in
     // the announcement.
