@@ -3,12 +3,12 @@ name = "lldp-agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "An LLDP (IEEE 802.1AB) agent for firmware: the neighbour table and the timing of what is sent. no_std, no allocation"
+description = "LLDP (IEEE 802.1AB) neighbour table and transmit timing for one port: no_std, no allocation"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["lldp", "802-1ab", "ethernet", "no-std", "embedded"]
-categories = ["network-programming", "embedded", "no-std"]
+keywords = ["lldp", "ethernet", "network", "discovery", "protocol"]
+categories = ["network-programming", "embedded", "no-std::no-alloc"]
 include = ["/src/**/*.rs", "/examples/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]

@@ -13,7 +13,8 @@ pub struct ChassisId<'a> {
     pub value: &'a [u8],
 }
 
-/// A Port ID, likewise. Its subtypes are numbered differently from the Chassis ID's.
+/// A Port ID: a subtype saying what kind of identifier it is, and the identifier. The subtypes are
+/// numbered differently from the Chassis ID's.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct PortId<'a> {
     /// What kind of identifier it is.
@@ -29,9 +30,9 @@ pub struct ManagementAddress<'a> {
     pub family: AddressFamily,
     /// The address, without its family.
     pub address: &'a [u8],
-    /// How `interface_number` is to be read.
+    /// What kind of number `interface_number` is.
     pub interface_numbering: InterfaceNumbering,
-    /// The interface the address is reached by.
+    /// The interface that has the address.
     pub interface_number: u32,
     /// An object identifier for the hardware or protocol behind the address; often empty.
     pub oid: &'a [u8],
@@ -110,7 +111,7 @@ pub enum OrgTlv<'a> {
         /// The fields 802.3at and 802.3bt added, undecoded.
         more: &'a [u8],
     },
-    /// IEEE 802.3 subtype 3, or IEEE 802.1 subtype 7 where it moved to.
+    /// Link Aggregation: IEEE 802.1 subtype 7, or the deprecated IEEE 802.3 subtype 3.
     LinkAggregation {
         /// Bit 0 = capable of it, bit 1 = in an aggregation.
         status: u8,
@@ -119,9 +120,9 @@ pub enum OrgTlv<'a> {
     },
     /// IEEE 802.3 subtype 4.
     MaxFrameSize(u16),
-    /// Not decoded: a subtype this crate doesn't know, one too short for its fields, or one
-    /// the standard calls in error (a protocol VLAN that is enabled but not supported, or
-    /// numbered above 4094).
+    /// Not decoded: a subtype this crate doesn't know, one too short for its fields, or one the
+    /// standard calls in error (a protocol VLAN that is enabled but not supported, or numbered
+    /// above 4094, or a VLAN name over 32 octets).
     Other,
 }
 
@@ -134,19 +135,19 @@ pub enum Tlv<'a> {
     ChassisId(ChassisId<'a>),
     /// Which of its ports it was sent from.
     PortId(PortId<'a>),
-    /// Seconds the information is good for; 0 = the sender is going away.
+    /// Seconds the information is good for; 0 = the sender is stopping.
     Ttl(u16),
-    /// Text.
+    /// The port's description, as sent.
     PortDescription(&'a [u8]),
-    /// Text.
+    /// The device's name, as sent.
     SystemName(&'a [u8]),
-    /// Text.
+    /// The device's description, as sent.
     SystemDescription(&'a [u8]),
     /// Bit masks from [`crate::capability`].
     Capabilities {
         /// What the device can do.
         supported: u16,
-        /// What of that is on.
+        /// Which of those are enabled.
         enabled: u16,
     },
     /// An address to manage the device at.
@@ -157,8 +158,8 @@ pub enum Tlv<'a> {
     Unknown(RawTlv<'a>),
 }
 
-// The number at a place in a value: 0, where the value has not the bytes for it. (Every use
-// below has seen that it has; the answer for one that has not is for the tests.)
+// Read a big-endian number at offset `at`, or return 0 if the value is too short. Every caller
+// checks the length first, so only the tests see that 0.
 fn be16(b: &[u8], at: usize) -> u16 {
     b.get(at..)
         .and_then(|rest| rest.first_chunk())
@@ -171,14 +172,15 @@ fn be32(b: &[u8], at: usize) -> u32 {
 }
 
 impl<'a> RawTlv<'a> {
-    /// The typed view.
+    /// Decode the TLV into its fields.
     ///
     /// # Errors
     ///
     /// See [`Error`] for what each means for the rest of the frame.
     ///
-    /// - [`Error::BadTlv`]: too short for its fields.
-    /// - [`Error::InvalidTlv`]: in error, or longer than its format allows.
+    /// - [`Error::BadTlv`]: too short for its fields, or a chassis ID, port ID or management
+    ///   address of a length the standard doesn't allow.
+    /// - [`Error::InvalidTlv`]: contradicts itself, or is longer than its format allows.
     /// - [`Error::BadLength`]: a Management Address TLV with octets left over.
     pub fn decode(&self) -> Result<Tlv<'a>, Error> {
         let v = self.value;
@@ -289,7 +291,7 @@ impl<'a> RawTlv<'a> {
 }
 
 impl<'a> Org<'a> {
-    /// The typed view, or [`OrgTlv::Other`] where there isn't one.
+    /// Decode the TLV into its fields, or return [`OrgTlv::Other`] if this crate can't.
     pub fn decode(&self) -> OrgTlv<'a> {
         let d = self.data;
         match (self.oui, self.subtype) {
@@ -391,10 +393,9 @@ impl<'a> Org<'a> {
 mod tests {
     use super::{be16, be32};
 
-    /// The numbers read out of a value, asked for at every place in and around a few bytes:
-    /// each has an answer, which is zero where the bytes for it are not there.
+    /// Read at every offset in and just past a few bytes: a read that doesn't fit gives zero.
     #[test]
-    fn every_place_in_a_value_has_an_answer() {
+    fn a_read_past_the_end_gives_zero() {
         let b = [0x11u8, 0x22, 0x33, 0x44, 0x55];
         for at in [0, 1, 2, 3, 4, 5, 6, usize::MAX - 1, usize::MAX] {
             assert_eq!(

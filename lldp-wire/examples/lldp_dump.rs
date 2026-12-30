@@ -1,6 +1,8 @@
-//! Print what the crate makes of every LLDP frame in the given capture files (pcap, or a raw
-//! frame per file), or of the whole test corpus when run without arguments:
-//!   cargo run -p lldp-wire --example lldp_dump [file ...]
+//! Print what the crate reads from every LLDP frame in the given files. Each file is an Ethernet
+//! capture (pcap, not pcapng) or one raw frame. Without arguments, print the test captures that
+//! tools/fetch_corpus.sh downloads.
+//!
+//!     cargo run -p lldp-wire --example lldp_dump [file ...]
 #[path = "../tests/common/mod.rs"]
 mod common;
 

@@ -1,5 +1,5 @@
 //! Shared by the corpus test and the `lldp_dump` example: read capture files and print what the
-//! crate makes of each LLDP frame, one line per TLV, in a form that is easy to diff and to
+//! crate reads from each LLDP frame, one line per TLV, in a form that is easy to diff and to
 //! compare with tcpdump's own decode (tools/compare_tcpdump.py).
 #![allow(dead_code)]
 use lldp_wire::{ChassisIdSubtype, Frame, Neighbor, OrgTlv, PortIdSubtype, Tlv};
@@ -13,9 +13,9 @@ pub fn unhex(s: &str) -> Vec<u8> {
 }
 
 // A Netgear M4250-40G8XF-PoE+, port 0/34 (access, VLAN 5) and port 0/40 (trunk, native VLAN 1);
-// and an eero 6 router, which sends no VLAN information. Real frames, but for what said
-// whose they were, which is made up, in place and to the same length: the addresses, the switch's
-// name, the router's serial number.
+// and an eero 6 router, which sends no VLAN information. These are real frames, except that the
+// addresses, the switch's name and the router's serial number are replaced with made-up ones of
+// the same length.
 pub const M4250_ACCESS: &str = "0180c200000e54077dc0de9f88cc02070454077dc0de9d040505302f3334060200780804302f33340a0a4c41422d5357495443480c504d343235302d3430473858462d506f452b20343078314720506f452b203936305720616e642038785346502b204d616e61676564205377697463682c2031332e302e352e32302c20312e302e302e31320e0400140004fe060080c201000510260501cb0071ca02000000311a312e332e362e312e342e312e343532362e3130302e31312e3337fe0c00120f020f01001300000000fe0900120f030100000000fe0600120f042400fe0c8c3bad650000000300000000fe0f0080c203000508564c414e303030350000";
 pub const M4250_TRUNK: &str = "0180c200000e54077dc0de9f88cc02070454077dc0de9d040505302f3430060200780804302f34300a0a4c41422d5357495443480c504d343235302d3430473858462d506f452b20343078314720506f452b203936305720616e642038785346502b204d616e61676564205377697463682c2031332e302e352e32302c20312e302e302e31320e0400140004fe060080c201000110260501cb0071ca02000000311a312e332e362e312e342e312e343532362e3130302e31312e3337fe0c00120f020f01001300000000fe0900120f030100000000fe0600120f042400fe0c8c3bad650000000300000000fe0f0080c203000108564c414e30303031fe0f0080c203000208564c414e30303032fe0f0080c203000508564c414e30303035fe0f0080c203001508564c414e30303231fe0f0080c203001608564c414e30303232fe0f0080c203001708564c414e30303233fe0f0080c203001808564c414e30303234fe0f0080c203001908564c414e30303235fe0f0080c203001a08564c414e303032360000";
 pub const EERO: &str = "0180c200000e3c5cf1c0de0088cc0207043c5cf1c0de0004020732060200780a046565726f0c176565726f2036204558414d504c453030303030303030300e04009c001c100c0501c0a80401020000000f001018110220010db8000000010000000000000001020000000f00080465746830fe0900120f030100000000fe0900120f01036cc1001e0000";
@@ -81,19 +81,20 @@ pub fn testdata(rel: &Path) -> PathBuf {
         .join(rel)
 }
 
-/// Whether other projects' test files are here (tcpdump's and lldpd's: tools/fetch_corpus.sh
-/// gets them). When they are not, that is said once on the terminal, past the harness's swallowing
-/// of what a passing test prints.
+/// Whether all the other projects' captures have been downloaded (tools/fetch_corpus.sh does it).
+/// If not, this prints a notice once. It writes to stderr directly, because the test harness hides
+/// what a passing test prints.
 pub fn fetched() -> bool {
-    let here = corpus().iter().any(|f| f.starts_with("tcpdump"))
-        && corpus().iter().any(|f| f.starts_with("lldpd"));
+    let here = ["tcpdump", "lldpd", "wireshark", "zeek"]
+        .iter()
+        .all(|dir| corpus().iter().any(|f| f.starts_with(dir)));
     if !here {
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| { use std::io::Write; let _ = writeln!(std::io::stderr(), "lldp-wire: NOT RUN: the tests against tcpdump's and lldpd's captures (tools/fetch_corpus.sh gets them)"); });
+        SAID.call_once(|| { use std::io::Write; let _ = writeln!(std::io::stderr(), "lldp-wire: NOT RUN: the tests against other projects' captures (tools/fetch_corpus.sh downloads them)"); });
     }
     here
 }
-/// Where the digest of the fetched files is written.
+/// Where the digest of the downloaded files is written.
 pub fn reviewed() -> PathBuf {
     testdata(Path::new("expected.txt"))
 }

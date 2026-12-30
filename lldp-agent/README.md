@@ -1,13 +1,20 @@
 # lldp-agent
 
-An LLDP (IEEE 802.1AB) agent for firmware: the neighbour table, and the timing of what is sent.
-No `std`, no allocation, no clock and no network of its own, and nothing in it can panic. The
-frames are [`lldp-wire`](https://github.com/jkmassel/lldp/tree/main/lldp-wire)'s.
+A `no_std` LLDP (IEEE 802.1AB) agent for one network port. It keeps a table of the devices at the
+other end of the cable, and tells you when to send a frame about your own device. It doesn't
+allocate or panic.
 
-`lldp-wire` reads and writes LLDP frames. This crate is the rest of the protocol (802.1AB-2016,
-Clause 9): which devices are on the link and for how long, and when a frame of yours is due.
-You keep the network and the clock. You hand over each LLDP frame you receive, call `poll` now
-and then, and send your own announcement when it says one is due.
+Use it in a device that should show up by name in the switch's list of neighbours, or that needs to
+know what it is plugged into: a sensor, a camera, a phone, an access point, a server, a router.
+
+You supply the network and the clock. Pass the agent each LLDP frame you receive, call `poll`
+regularly, and send a frame when `poll` returns `true`.
+[`lldp-wire`](https://github.com/jkmassel/lldp/tree/main/lldp-wire) reads and builds the frames. To
+read a frame now and then, you only need that crate.
+
+LLDP frames are sent to the multicast address `01:80:C2:00:00:0E`. Many Ethernet controllers drop
+multicast frames unless told to accept them, so add this address (`lldp_wire::NEAREST_BRIDGE`) to
+the controller's filter.
 
 ## Example
 
@@ -20,13 +27,14 @@ const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 /// Call this for each Ethernet frame received with type 0x88CC.
 fn on_frame(agent: &mut Agent<8>, frame: &[u8], now_ms: u64) {
     match agent.receive(frame, now_ms) {
-        Received::Inserted => { /* someone new on the link */ }
+        Received::Inserted => { /* a new device on the link */ }
         Received::Updated { vlan_moved: true } => { /* a port says it is in another VLAN */ }
         _ => {}
     }
 }
 
-/// Call this on every pass of the main loop, or every few hundred milliseconds.
+/// Call this on every pass of the main loop, or every few hundred milliseconds. Keep calling it
+/// while the link is down, so that old neighbours are removed.
 fn on_tick(agent: &mut Agent<8>, now_ms: u64, link_up: bool, send: impl FnOnce(&[u8])) {
     if agent.poll(now_ms, link_up) {
         let mut buf = [0; 256];
@@ -39,63 +47,60 @@ fn on_tick(agent: &mut Agent<8>, now_ms: u64, link_up: bool, send: impl FnOnce(&
     }
 }
 
+/// Call this each time the link comes up. It clears the table, and a frame is due at once.
+fn on_link_up(agent: &mut Agent<8>) {
+    agent.link_up();
+}
+
+/// Call this once before you stop, then stop calling `on_tick`. The frame tells the other end to
+/// forget this device. It has the usual chassis and port ID, a TTL of 0, and nothing else.
+fn on_stop(send: impl FnOnce(&[u8])) {
+    let mut buf = [0; 60];
+    if let Ok(len) = Builder::new(&mut buf, MAC).chassis_mac(MAC).port_mac(MAC).ttl(0).finish() {
+        send(&buf[..len]);
+    }
+}
+
 // room for 8 neighbours; `new` is const, so this can be a static
 let mut agent: Agent<8> = Agent::new(Config::DEFAULT);
-
-// the first frame is due as soon as the link is up
+on_link_up(&mut agent);
 let mut sent = Vec::new();
 on_tick(&mut agent, 0, true, |frame| sent = frame.to_vec());
-assert!(!sent.is_empty());
 
-// and this is what the other end makes of it
+// the device at the other end hears it, and then hears it stop
 let mut other: Agent<8> = Agent::new(Config::DEFAULT);
 on_frame(&mut other, &sent, 0);
 assert_eq!(other.neighbors().next().unwrap().neighbor.system_name.as_bytes(), b"unit-1");
+on_stop(|frame| sent = frame.to_vec());
+on_frame(&mut other, &sent, 1000);
+assert!(other.is_empty());
 ```
 
 [`examples/main_loop.rs`](https://github.com/jkmassel/lldp/blob/main/lldp-agent/examples/main_loop.rs)
-runs two agents against each other for 40 seconds of pretend time. If your IP stack is smoltcp, see
+connects two agents for 40 seconds of simulated time. If your IP stack is smoltcp, see
 [`examples/smoltcp`](https://github.com/jkmassel/lldp/blob/main/examples/smoltcp/src/lib.rs):
-smoltcp drops LLDP frames, and that shows how to get them to the agent first.
+smoltcp drops LLDP frames, and the example shows how to pass them to the agent first.
 
 ## What it does
 
-- **The neighbour table** (9.1.5, 9.2.7.5): every device heard, by its MSAP identifier (its
-  whole chassis ID and port ID), in the order first heard, each with its own time to live. Each
-  frame replaces what the device said before. An entry is deleted when its time to live runs out
-  (an age-out), and at once when the device says it is going away (a TTL of 0).
-- **Too many neighbours** (9.1.4, where the standard leaves the choice to the implementation):
-  a device heard with the table full is not taken in, and is counted. The devices already known
-  keep their places.
-- **The link** (9.1.6): while it is down the entries stand until they age out. When it comes up
-  (`link_up`) the table is cleared, the transmit credit restored, and a frame goes out at once.
-- **Sending** (9.2.5, Figure 9-3): every 30 s; at once after a change of your own information
-  (`local_changed`); a fast start of four frames a second apart when a new neighbour appears,
-  not restarted by another appearing while one is under way; and never more than five frames in
-  a burst, one more earned each second.
-- **Frames not for the agent** (7.4): only frames sent to the nearest-bridge group address are
-  taken in.
-- **What each frame did** (`Received`) and **counters** (`Stats`, after the standard's
-  `lldpV2Stats…` MIB objects), so you can act on a new or changed neighbour and report the rest.
+- **Neighbours**: the table has one entry for each device, known by its chassis ID and port ID
+  together. An entry goes when the device says it is stopping, or when it hasn't been heard for the
+  time it gave in its last frame. When the table is full, new devices are not added, only counted.
+- **Sending**: a frame is due every 30 seconds, and at once when you call `local_changed` because
+  your own information changed. When a new neighbour appears, four are due, one second apart. At
+  most five frames can go out in a burst; after that, one more each second.
+- **Results**: `receive` returns what each frame did, and `stats` returns counters.
 
-An `Agent<N>` holds at most `N` neighbours, in a fixed array: it can live in a `static`, and
-costs the same at its busiest as at rest. Time is milliseconds as a `u64`, from any fixed moment.
+An `Agent<N>` keeps its `N` neighbours in a fixed array, at about 360 bytes each.
 
 ## What it doesn't do
 
-- Clauses 10 and 11 (the management objects and the SNMP MIB), and 6 (802.1X).
-- More than one port, or the other group addresses' agents: one `Agent` is one port's
-  nearest-bridge agent. Run one for each.
-- `adminStatus`: the agent always sends and receives. To stop, send a frame with a TTL of 0 and
-  stop polling.
-- `tooManyNeighborsTimer` (9.2.5.21): a device dropped for want of room is taken in as soon as
-  there is room.
+- It handles one port. Use one `Agent` for each port.
+- It always both sends and receives. You can't turn off only one (the standard's `adminStatus`).
+- It has no SNMP MIB and doesn't work with IEEE 802.1X.
 
-## Tests
-
-`cargo test` runs `tests/agent.rs`: each rule above over frames assembled byte by byte and a
-clock the test moves, named by clause where there is one. The frames themselves are tested in
-`lldp-wire`, clause by clause.
+The crate documentation explains each of these with the clause of the standard, and lists where the
+agent differs from it.
 
 ## Licence
 

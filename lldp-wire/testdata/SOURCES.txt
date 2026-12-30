@@ -1,6 +1,14 @@
-None of these files is in the repository. tools/fetch_corpus.sh gets them.
-tcpdump: https://github.com/the-tcpdump-group/tcpdump at eebca9915dc33ce4724ca55010c507c80f519c1b
+# LLDP captures from other projects' tests. They are not in this repository:
+# tools/fetch_corpus.sh reads this list and downloads them.
+#
+# Each block starts with: directory, GitHub repository, commit, licence file, licence.
+# The indented lines are the files to fetch.
+
+tcpdump the-tcpdump-group/tcpdump eebca9915dc33ce4724ca55010c507c80f519c1b LICENSE BSD-3-Clause
   tests/LLDP_and_CDP.pcap
+  tests/dcb_ets.pcap
+  tests/dcb_pfc.pcap
+  tests/dcb_qcn.pcap
   tests/lldp-app-priority.pcap
   tests/lldp-infinite-loop-1.pcap
   tests/lldp-infinite-loop-2.pcap
@@ -9,10 +17,17 @@ tcpdump: https://github.com/the-tcpdump-group/tcpdump at eebca9915dc33ce4724ca55
   tests/lldp_asan.pcap
   tests/lldp_mgmt_addr_tlv_asan.pcap
   tests/lldp_mudurl.pcap
-lldpd: https://github.com/lldpd/lldpd at f3408d1786cd71a6f1c705e4fa8eae88f1cb7514
+
+lldpd lldpd/lldpd f3408d1786cd71a6f1c705e4fa8eae88f1cb7514 LICENSE ISC
   tests/fuzzing_seed_corpus/fuzz_lldp_seed_corpus/lldp.0.raw
   tests/fuzzing_seed_corpus/fuzz_lldp_seed_corpus/lldp.1.raw
   tests/integration/data/8023bt.pcap
   tests/integration/data/connectx.pcap
   tests/integration/data/med-loc-malformed.pcap
   tests/integration/data/sg200.pcap
+
+wireshark wireshark/wireshark d31ca063c8d0a8fa51b6781a7b0378c81776e9ed COPYING GPL-2.0-or-later
+  test/captures/lldp_coverage.pcap.gz
+
+zeek zeek/zeek 13366d62d5eff903623ccc9bd00491f438098b85 COPYING BSD-3-Clause
+  testing/btest/Traces/lldp.pcap

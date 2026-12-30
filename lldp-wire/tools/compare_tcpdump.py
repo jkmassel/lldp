@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compare this crate's decode of the test corpus with tcpdump's.
 
-Reads the digest in testdata/expected.txt (written by `LLDP_BLESS=1 cargo test`, once
-tools/fetch_corpus.sh has got the captures) and runs
-`tcpdump -r <pcap> -n -e -vv` on each pcap, then checks, TLV by TLV, that both saw the same
-sequence of (type, length) and the same values for the fields both print. Where one decoder
-stops early on a malformed frame, the TLVs up to that point must still agree.
+First download the captures with tools/fetch_corpus.sh, then write this crate's decode of them to
+testdata/expected.txt with `LLDP_BLESS=1 cargo test`. This script runs `tcpdump -n -e -vv -r` on
+each pcap and checks, TLV by TLV, that both saw the same types and lengths, and the same values
+for the fields both print. Where one decoder stops early on a malformed frame, the TLVs up to
+that point must still agree. Needs tcpdump.
 Exit status 0 if everything agrees."""
 import pathlib, re, subprocess, sys
 
@@ -25,11 +25,11 @@ def theirs(pcap):
     text = subprocess.run(["tcpdump", "-r", str(pcap), "-n", "-e", "-vv"], capture_output=True, text=True, errors="replace").stdout
     out, n, cur = {}, 0, None
     for line in text.splitlines():
-        if not line.startswith("\t"):
+        if re.match(r"\d\d:\d\d:\d\d\.\d+ ", line):
             n += 1
             cur = out.setdefault(n, []) if "ethertype LLDP" in line else None
             continue
-        if cur is None or re.match(r"\t\s+0x[0-9a-f]{4}:", line): continue
+        if cur is None or not line.startswith("\t") or re.match(r"\t\s+0x[0-9a-f]{4}:", line): continue
         m = re.match(r"\t(\S.*?) TLV \((\d+)\), length (\d+)(?:: (.*))?$", line)
         if m: cur.append((int(m.group(2)), int(m.group(3)), [m.group(4) or ""]))
         elif cur: cur[-1][2].append(line.strip())

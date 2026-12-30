@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Exchange frames with a real lldpd over a virtual Ethernet cable.
+
+Checks that:
+- lldpd reads the frame that examples/build.rs builds, and shows the values that are in it;
+- lldpd forgets the device when it gets the shutdown frame from the same example;
+- examples/lldp_dump.rs reads the frame that lldpd sends.
+
+Needs Linux, root, lldpd, tcpdump and iproute2, and that no other lldpd is running. Build the
+examples first:
+
+    cargo build -p lldp-wire --examples
+    sudo python3 lldp-wire/tools/interop_lldpd.py [directory of the built examples]
+
+Exit status 0 if every check passes."""
+import json, pathlib, re, socket, subprocess, sys, tempfile, time
+
+root = pathlib.Path(__file__).resolve().parents[2]
+examples = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / "target/debug/examples"
+OURS, THEIRS = "lldp-ours", "lldp-theirs"  # the two ends of the cable
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+
+def wait_for(what, get, seconds=15):
+    """Call `get` until it returns something true, and return that."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if found := get(): return found
+        time.sleep(0.2)
+    sys.exit(f"FAILED: {what}: not seen in {seconds} s")
+
+def neighbour():
+    """What lldpd shows for our end, as text, or an empty string."""
+    seen = json.loads(run("lldpcli", "-f", "json0", "show", "neighbors", "ports", THEIRS, "details"))
+    return json.dumps(seen) if "unit-1" in json.dumps(seen) else ""
+
+frames = {
+    name: bytes.fromhex(data.replace(",", " "))
+    for name, data in re.findall(r"^(\w+): \[(.*)\]$", run(examples / "build"), re.M)
+}
+
+run("ip", "link", "add", OURS, "type", "veth", "peer", "name", THEIRS)
+daemon = None
+try:
+    for end in (OURS, THEIRS): run("ip", "link", "set", end, "up")
+    with tempfile.TemporaryDirectory() as tmp:
+        pathlib.Path(tmp).chmod(0o777)  # tcpdump gives up root before it writes
+        pcap = pathlib.Path(tmp) / "lldpd.pcap"
+        capture = subprocess.Popen(["tcpdump", "-i", OURS, "-Q", "in", "-c", "1", "-w", pcap, "ether proto 0x88cc"], stderr=subprocess.PIPE, text=True)
+        for line in capture.stderr:
+            if "listening on" in line: break
+        daemon = subprocess.Popen(["lldpd", "-d", "-I", THEIRS], stderr=subprocess.DEVNULL)
+        wait_for("lldpd's control socket", lambda: subprocess.run(["lldpcli", "show", "chassis"], capture_output=True).returncode == 0)
+
+        with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as s:
+            s.bind((OURS, 0))
+            s.send(frames["announcement"])
+            shown = wait_for("our announcement in lldpd", neighbour)
+            for value in ("00:00:5e:00:53:01", "Example sensor, version 1.2.3", "192.0.2.53", "121", "100BaseTXFD"):
+                if value not in shown: sys.exit(f"FAILED: lldpd doesn't show {value!r}: {shown}")
+            print("ok: lldpd reads our announcement")
+            s.send(frames["shutdown"])
+            wait_for("lldpd forgetting us after the shutdown", lambda: not neighbour())
+            print("ok: lldpd forgets us after our shutdown")
+
+        capture.wait(timeout=60)
+        got = run(examples / "lldp_dump", pcap)
+        mac = pathlib.Path(f"/sys/class/net/{THEIRS}/address").read_text().strip()
+        for value in (f"port={mac}", "ttl=120", f"name={socket.gethostname()}", f"port-description={THEIRS}", "  tlv 0 0 end"):
+            if value not in got: sys.exit(f"FAILED: we don't show {value!r}: {got}")
+        if "undecodable" in got or "tlv error" in got: sys.exit(f"FAILED: a TLV from lldpd didn't decode: {got}")
+        print("ok: we read lldpd's announcement\n" + got)
+finally:
+    if daemon: daemon.terminate(); daemon.wait()
+    run("ip", "link", "del", OURS)

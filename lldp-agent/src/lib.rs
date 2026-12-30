@@ -1,35 +1,53 @@
-//! An LLDP agent (IEEE Std 802.1AB-2016, Clause 9) for firmware: the neighbour table and the
-//! timing of what is sent, with no `std`, no allocation, no clock and no network of its own.
+//! A `no_std` LLDP agent for one network port (IEEE Std 802.1AB-2016, Clause 9). It keeps a table
+//! of neighbours and tells you when to send a frame. It doesn't allocate, and it has no clock or
+//! network code of its own.
 //!
-//! The frames themselves are [`lldp_wire`]'s: this crate decides what becomes of each one that
-//! arrives and when one is due to go out. The caller owns everything else: it hands over each
-//! LLDP frame it receives ([`Agent::receive`]), calls [`Agent::poll`] now and then (every pass of
-//! a main loop, or every few hundred milliseconds), and, when that says a frame is due, builds
-//! and sends its own announcement with [`lldp_wire::Builder`], with [`Config::ttl`] as its TTL.
-//! Time is the caller's too: milliseconds since some fixed moment, never going backwards.
+//! [`lldp_wire`] reads and builds the frames. This crate decides what to do with each frame that
+//! arrives, and when to send one. The caller does the rest:
 //!
-//! What the agent does, by clause:
+//! - pass each LLDP frame received to [`Agent::receive`];
+//! - call [`Agent::poll`] on every pass of the main loop, or every few hundred milliseconds;
+//! - when `poll` returns `true`, build a frame with [`lldp_wire::Builder`], using [`Config::ttl`]
+//!   as its time to live, and send it;
+//! - call [`Agent::link_up`] each time the link comes up;
+//! - before stopping, send a frame with a time to live of 0, so that the neighbours forget this
+//!   device at once. It may hold nothing but the chassis ID, the port ID and the time to live.
 //!
-//! - **The neighbour table** (9.1.5, 9.2.7.5): every device heard, by its MSAP identifier (its
-//!   whole chassis ID and port ID), in the order first heard, each with its own time to live.
-//!   Each frame replaces what a device said before. An entry is deleted when its time to live
-//!   runs out with nothing heard (an age-out), and at once when the device says it is going away
-//!   (a TTL of 0, 8.5.4). [`Received`] says which of these a frame was, so that the caller can
-//!   act on a new device or a changed one.
-//! - **Too many neighbours** (9.1.4): the standard leaves the choice to the implementation. A
-//!   device heard with the table full of current entries is not taken in, and is counted
-//!   ([`Stats::drops`]); the devices already known keep their places.
-//! - **The link** (9.1.6, Figure 9-2): when the link goes down the entries stand until they age
-//!   out. When it comes up ([`Agent::link_up`]) the table is cleared, the transmit credit is
-//!   restored, and a frame goes out at once.
-//! - **Sending** (9.2.5, Figure 9-3): every `msgTxInterval` (30 s); at once after a change of
-//!   the caller's own information ([`Agent::local_changed`], 9.1.1 c)); and, when a new
-//!   neighbour appears, a fast start of four frames a second apart, the first at once, not
-//!   restarted by another neighbour appearing while one is under way. Never more than five frames
-//!   in a burst, one more being earned each second, so a flapping address can't flood the link.
-//! - **Frames that are not for the agent** (7.4 a)): only those sent to the nearest-bridge group
-//!   address are taken in. Others with LLDP's type are passed over and counted.
-//! - **Counters**: [`Stats`], after the standard's MIB objects (`lldpV2Stats…`).
+//! The caller also supplies the time, in milliseconds since some fixed moment. It must never go
+//! backwards.
+//!
+//! LLDP frames are sent to a multicast address, [`lldp_wire::NEAREST_BRIDGE`]. Many Ethernet
+//! controllers drop multicast frames unless told to accept them, so add this address to the
+//! controller's filter.
+//!
+//! The [README](https://github.com/jkmassel/lldp/tree/main/lldp-agent) has a complete example.
+//!
+//! # What the agent does
+//!
+//! - **Neighbours** (9.1.5, 9.2.7.5): the table has one entry for each device heard, in the order
+//!   first heard. A device is identified by its whole chassis ID and port ID (the standard's "MSAP
+//!   identifier"). Each frame replaces what the device said before. An entry is deleted when its
+//!   time to live runs out (an age-out), or at once when the device says it is stopping (a time to
+//!   live of 0, 8.5.4).
+//! - **Results**: [`Received`] says what each frame did. [`Agent::poll`] deletes old entries
+//!   without telling you which: watch [`Stats::ageouts`], or look at [`Agent::neighbors`] again.
+//! - **A full table** (9.1.4): the standard leaves the choice to the implementation. Here, a new
+//!   device is not added, only counted ([`Stats::drops`]). The devices already in the table stay.
+//!   Only `poll` deletes old entries, and they take up room until it does.
+//! - **The link** (9.1.6, Figure 9-2): while it is down, entries stay until they age out. When it
+//!   comes up, [`Agent::link_up`] clears the table, restores the transmit credit and makes a frame
+//!   due at once.
+//! - **Sending** (9.2.5, Figure 9-3): a frame is due
+//!   - every 30 s (`msgTxInterval`);
+//!   - at once when the caller's own information changes ([`Agent::local_changed`], 9.1.1 c));
+//!   - four times, one second apart, when a new neighbour appears (a "fast start"). Another new
+//!     neighbour during a fast start makes a frame due at once, but doesn't restart the count.
+//! - **The transmit credit** limits how often frames go out, so that information that keeps
+//!   changing can't flood the link. Each frame uses one credit. There are at most five, and one is
+//!   added each time the clock passes a whole second.
+//! - **Other destinations** (7.4 a)): the agent takes only frames sent to the nearest-bridge
+//!   address. It ignores and counts LLDP frames sent anywhere else.
+//! - **Counters**: [`Stats`] is modelled on the standard's MIB objects (`lldpV2Stats…`).
 //!
 //! # When a frame is due
 //!
@@ -41,23 +59,26 @@
 //! 30 s since the last ───────────────────────────────┘   (credit: 5 at most, 1 more each second)
 //! ```
 //!
-//! With no credit left, or the link down, the frame stays due and goes at the first poll that can.
+//! With no credit left, or the link down, the frame stays due and goes at the first poll that can
+//! send it.
 //!
-//! # Where it departs from the standard
+//! # Where it differs from the standard
 //!
-//! - **There is no `adminStatus`**: the agent always both sends and receives. To stop, send a
-//!   frame with a time-to-live of 0 ([`Builder::ttl`](lldp_wire::Builder::ttl)) and stop polling;
-//!   `reinitDelay`, the wait before starting again, is then yours to keep.
-//! - **There is no `tooManyNeighborsTimer`** (9.2.5.21): a device dropped for want of room is
-//!   taken in as soon as there is room.
-//! - **Neighbours are told apart by a hash** of their whole chassis and port IDs: see
+//! - **There is no `adminStatus`**: the agent always both sends and receives. To stop, send the
+//!   frame described above and stop polling. If you start again later, waiting for `reinitDelay`
+//!   first is up to you.
+//! - **There is no `tooManyNeighborsTimer`** (9.2.5.21): a device that was not added because the
+//!   table was full is added the next time it is heard, if there is room by then.
+//! - **Neighbours are compared by a hash** of their whole chassis and port IDs: see
 //!   [`Neighbor::same_port`].
-//! - **One agent is one port, at the nearest-bridge address.** The standard's other two group
-//!   addresses have agents of their own, which this crate doesn't do.
+//! - **One agent handles one port, at the nearest-bridge address only.** The standard also has
+//!   agents for two other group addresses.
 //! - Clauses 10 and 11 (management objects, SNMP) and Clause 6 (IEEE 802.1X) are left out.
 //!
-//! The agent is sized by its type, `Agent<N>` holding up to `N` neighbours, so it can live in a
-//! `static` and costs the same at its busiest as at rest.
+//! # Memory
+//!
+//! An `Agent<N>` keeps up to `N` neighbours in a fixed array, at about 360 bytes each, so it can
+//! live in a `static` and its memory use never changes.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -74,7 +95,7 @@ use lldp_wire::Neighbor;
 pub struct Config {
     /// `msgTxInterval`: seconds between frames (9.2.5.7).
     pub tx_interval_s: u32,
-    /// `msgTxHold`: the multiple of the interval a neighbour keeps our information for (9.2.5.6).
+    /// `msgTxHold`: how many intervals a neighbour keeps our information for (9.2.5.6).
     pub tx_hold: u32,
     /// `msgFastTx`: seconds between frames of a fast start (9.2.5.5).
     pub fast_interval_s: u32,
@@ -120,52 +141,57 @@ pub struct Entry {
     pub port_vlan: u16,
     /// When it was first heard, in the caller's milliseconds.
     pub first_heard_ms: u64,
-    /// When its information runs out, likewise.
+    /// When the entry expires, in the caller's milliseconds. The next [`Agent::poll`] after this
+    /// deletes it.
     pub expires_ms: u64,
 }
 
-/// What became of a frame handed to [`Agent::receive`].
+/// What [`Agent::receive`] did with a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Received {
-    /// Not sent to the nearest-bridge group address (7.4 a)): passed over.
+    /// Not sent to the nearest-bridge group address (7.4 a)): ignored.
     NotForUs,
-    /// Refused by the standard's validation (9.2.7.7): the table is as it was.
+    /// Refused by the standard's validation (9.2.7.7): the table is unchanged.
     Invalid(lldp_wire::Error),
-    /// A device not in the table, taken in.
+    /// A new device, added to the table.
     Inserted,
-    /// A device in the table, saying what it said before.
+    /// A known device, and nothing in its [`Neighbor`] has changed except perhaps the time to
+    /// live. Changes to what `Neighbor` doesn't keep, such as capabilities or link speed, are not
+    /// noticed.
     Refreshed,
-    /// A device in the table, saying something else.
+    /// A known device, and something in its [`Neighbor`] has changed.
     Updated {
-        /// Its port says it is in a VLAN other than the one it last said (both known).
+        /// Its port is in another VLAN than the last one it gave. False if either is unknown.
         vlan_moved: bool,
     },
-    /// A device said it is going away (a TTL of 0).
+    /// A device said it is stopping (a TTL of 0).
     Shutdown {
-        /// It was in the table, and has been deleted.
+        /// Whether it was in the table. If so, it has been deleted.
         known: bool,
     },
-    /// A device not in the table, not taken in: the table is full of current entries (9.1.4).
+    /// A new device that was not added, because the table is full (9.1.4). Expired entries take up
+    /// room until the next [`Agent::poll`].
     Dropped,
 }
 
-/// The agent's counters, after the standard's MIB (`lldpV2StatsTxPortFramesTotal` and on).
+/// The agent's counters, modelled on the standard's MIB (`lldpV2StatsTxPortFramesTotal` and those
+/// after it).
 /// Each wraps at `u32::MAX`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// Frames the caller was told to send.
     pub frames_out: u32,
-    /// Frames taken in that passed validation.
+    /// Frames sent to the nearest-bridge address that passed validation.
     pub frames_in: u32,
     /// Frames refused by validation.
     pub frames_in_errors: u32,
-    /// Frames passed over: not sent to the nearest-bridge address.
+    /// Frames ignored because they were not sent to the nearest-bridge address.
     pub frames_not_for_us: u32,
-    /// Devices taken into the table.
+    /// Devices added to the table.
     pub inserts: u32,
-    /// Devices deleted because they said they were going away.
+    /// Devices deleted because they said they were stopping.
     pub deletes: u32,
-    /// Devices not taken in, the table being full.
+    /// Frames from new devices that were not added because the table was full.
     pub drops: u32,
     /// Devices deleted because their time to live ran out.
     pub ageouts: u32,
@@ -174,11 +200,11 @@ pub struct Stats {
 /// The agent for one port, keeping up to `N` neighbours.
 pub struct Agent<const N: usize> {
     config: Config,
-    table: [Option<Entry>; N], // those there are first, in the order first heard; the rest none
+    table: [Option<Entry>; N], // entries first, in the order first heard, then `None`s
     stats: Stats,
     /// When the last frame went out, if one has since the link came up.
     sent_ms: Option<u64>,
-    /// A frame is to go out at the next poll whatever the interval: the link came up, the
+    /// Whether a frame is due at the next poll, whatever the interval: the link came up, the
     /// caller's information changed, or a fast start began.
     now: bool,
     fast: u32,     // frames of a fast start still to go
@@ -210,11 +236,11 @@ impl<const N: usize> Agent<N> {
         }
     }
 
-    /// The timing it was made with.
+    /// The configuration given to [`Agent::new`].
     pub fn config(&self) -> &Config {
         &self.config
     }
-    /// What it has counted so far.
+    /// The counters so far.
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
@@ -232,21 +258,25 @@ impl<const N: usize> Agent<N> {
         self.table.first().is_none_or(Option::is_none)
     }
 
-    /// The link has come up (9.1.6): whoever was heard says nothing of who is there now, so the
-    /// table is cleared; the transmit credit is restored, and a frame goes out at the next poll.
+    /// Call this each time the link comes up (9.1.6). It clears the table, because the devices
+    /// heard before may no longer be there. It also restores the transmit credit and makes a frame
+    /// due at the next poll.
     pub fn link_up(&mut self) {
         self.table = [None; N];
         (self.sent_ms, self.now, self.fast, self.credit) = (None, true, 0, self.config.credit_max);
     }
 
-    /// The caller's own information has changed (its address, say, or the link's speed): a frame
-    /// goes out at the next poll, credit allowing (9.1.1 c)).
+    /// Call this when the caller's own information changes, such as its address or the link's
+    /// speed. It makes a frame due at the next poll (9.1.1 c)).
     pub fn local_changed(&mut self) {
         self.now = true;
     }
 
-    /// Take in one received frame, whole, from its destination address on (the frame check
-    /// sequence not included). `now_ms` is the caller's clock.
+    /// Process one received frame. `frame` is the whole Ethernet frame, starting at the
+    /// destination address, without the frame check sequence. `now_ms` is the caller's clock.
+    ///
+    /// Pass only frames of type 0x88CC. Any other is reported as [`Received::Invalid`] and counted
+    /// in [`Stats::frames_in_errors`].
     pub fn receive(&mut self, frame: &[u8], now_ms: u64) -> Received {
         let new = match lldp_wire::Frame::new(frame) {
             Ok(f) if f.destination() == lldp_wire::NEAREST_BRIDGE => Neighbor::from_frame(&f),
@@ -282,7 +312,7 @@ impl<const N: usize> Agent<N> {
                 };
                 let vlan_moved =
                     new.port_vlan != 0 && e.port_vlan != 0 && new.port_vlan != e.port_vlan;
-                // the same, but for the time it is good for
+                // compare everything except the time to live
                 let mut was = e.neighbor;
                 was.ttl = new.ttl;
                 let same = was == new;
@@ -305,8 +335,8 @@ impl<const N: usize> Agent<N> {
                         expires_ms,
                     });
                     self.stats.inserts = self.stats.inserts.wrapping_add(1);
-                    // someone new is listening: tell them about us now, and a few times over
-                    // (Figure 9-3: a fast start already under way is left to run its course)
+                    // a new neighbour is listening: tell it about us now, and a few more times
+                    // (Figure 9-3: a fast start already running is not restarted)
                     if self.fast == 0 {
                         self.fast = self.config.fast_count;
                     }
@@ -321,11 +351,14 @@ impl<const N: usize> Agent<N> {
         }
     }
 
-    /// Age the table, and say whether a frame of the caller's is to go out now: if it is, the
-    /// caller sends one, and it is counted as sent. `link_up` is whether frames can go out at
-    /// all; while they can't, none is due and none is counted.
+    /// Delete the entries whose time to live has run out, and return whether to send a frame now.
+    /// If this returns `true`, send one: the agent has already counted it as sent.
+    ///
+    /// `link_up` says whether a frame can be sent now. While it is `false`, this returns `false`,
+    /// and a frame that is due stays due. Passing `true` doesn't tell the agent that the link has
+    /// just come up: call [`Agent::link_up`] for that.
     pub fn poll(&mut self, now_ms: u64, link_up: bool) -> bool {
-        // those whose time is up are gone (9.2.7.5: rxInfoAge)
+        // delete the expired entries (9.2.7.5: rxInfoAge)
         let mut at = 0;
         while let Some(slot) = self.table.get(at) {
             match slot {
@@ -336,7 +369,7 @@ impl<const N: usize> Agent<N> {
                 _ => at += 1,
             }
         }
-        // a frame earned for each second gone by, up to the most there may be
+        // add one credit for each second that has passed, up to the maximum
         let s = now_ms / 1000;
         if s > self.credit_s {
             let earned = u32::try_from(s - self.credit_s).unwrap_or(u32::MAX);
@@ -366,7 +399,8 @@ impl<const N: usize> Agent<N> {
         true
     }
 
-    /// Take out the entry at `at`; those after it move up one, so the order stays the order heard.
+    /// Delete the entry at `at`. Those after it move up one place, which keeps them in the order
+    /// first heard.
     fn remove(&mut self, at: usize) {
         let mut moving = None;
         for place in self.table.iter_mut().skip(at).rev() {

@@ -7,10 +7,10 @@ description = "LLDP (IEEE 802.1AB) frame parser and builder: no_std, no allocati
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["lldp", "802-1ab", "ethernet", "no-std", "embedded"]
-categories = ["network-programming", "embedded", "no-std", "parser-implementations"]
-# what goes to crates.io. The tests and `lldp_dump` don't: they need captures, and a script to get
-# them (testdata/SOURCES.txt).
+keywords = ["lldp", "ethernet", "network", "packet", "parser"]
+categories = ["network-programming", "parser-implementations", "embedded", "no-std::no-alloc"]
+# what goes to crates.io. The tests and `lldp_dump` don't: some use captures that a script
+# downloads (testdata/SOURCES.txt).
 include = ["/src/**/*.rs", "/examples/parse.rs", "/examples/build.rs", "/examples/tlvs.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]

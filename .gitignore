@@ -2,8 +2,6 @@
 /Cargo.lock
 __pycache__/
 .DS_Store
-# other projects' captures, which lldp-wire/tools/fetch_corpus.sh gets
-/lldp-wire/testdata/tcpdump/
-/lldp-wire/testdata/lldpd/
-/lldp-wire/testdata/LICENSE-*
-/lldp-wire/testdata/expected.txt
+# other projects' captures, which lldp-wire/tools/fetch_corpus.sh downloads
+/lldp-wire/testdata/*
+!/lldp-wire/testdata/SOURCES.txt

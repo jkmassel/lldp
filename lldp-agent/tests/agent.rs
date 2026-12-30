@@ -1,5 +1,5 @@
-//! The agent, rule by rule, over frames assembled byte by byte and a clock the test moves. The
-//! clause each test is for is in its name where there is one (`c9_1_5` is clause 9.1.5).
+//! Tests of the agent, one rule at a time. Frames are built byte by byte, and each test sets the
+//! clock itself. A test's name starts with its clause, if there is one (`c9_1_5` is clause 9.1.5).
 use lldp_agent::{Agent, Config, Received};
 
 const GROUP: [u8; 6] = lldp_agent::lldp_wire::NEAREST_BRIDGE;
@@ -13,8 +13,8 @@ fn tlv(kind: u8, value: &[u8]) -> Vec<u8> {
     ]
     .concat()
 }
-/// A frame to `to` from the device whose chassis is `chassis`, of the port it calls `port`, good
-/// for `ttl` seconds, with a system name, and with the port's VLAN if it says one.
+/// A frame sent to `to`, with these chassis and port IDs, time to live and system name, and a Port
+/// VLAN ID TLV if `vlan` is given.
 fn frame(
     to: [u8; 6],
     chassis: [u8; 6],
@@ -88,7 +88,7 @@ fn c9_1_5_each_device_is_kept_by_its_msap_in_the_order_first_heard() {
     );
     assert_eq!(a.receive(&other(b"2"), 2), Received::Inserted);
     assert_eq!(ports(&a), ["0/34", "0/40", "2"]);
-    // heard again, each is where it was
+    // heard again, each keeps its place
     assert_eq!(a.receive(&switch(b"0/40", Some(5)), 3), Received::Refreshed);
     assert_eq!(ports(&a), ["0/34", "0/40", "2"]);
     assert_eq!((a.stats().frames_in, a.stats().inserts), (4, 3));
@@ -145,7 +145,7 @@ fn a_port_vlan_that_changes_is_a_move_and_one_left_out_is_not() {
         (0, 7),
         "as sent, and as last known"
     );
-    // ...nor does it hide one: the VLAN last known is what the next one is held to
+    // ...and a later move is still noticed: the next VLAN is compared with the last one known
     assert_eq!(
         a.receive(&switch(b"0/34", Some(7)), 3),
         Received::Updated { vlan_moved: false }
@@ -165,7 +165,7 @@ fn c9_2_7_5_an_entry_ages_out_when_its_time_to_live_runs_out() {
     assert_eq!(a.len(), 1, "gone early");
     a.poll(123_000, true);
     assert_eq!((a.len(), a.stats().ageouts), (0, 1));
-    // each frame gives it its time again
+    // each frame starts its time to live again
     a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 200_000);
     a.receive(&frame(GROUP, SWITCH, b"0/34", 10, b"", None), 205_000);
     a.poll(214_999, true);
@@ -351,7 +351,7 @@ fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
         [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000],
         "then one a second"
     );
-    // left alone the credit comes back, but never to more than five
+    // when little is sent the credit comes back, but never to more than five
     let idle = (10_000..70_000)
         .step_by(10)
         .filter(|&t| a.poll(t, true))
@@ -364,7 +364,7 @@ fn c9_2_5_16_never_more_than_five_frames_in_a_burst_and_one_earned_a_second() {
         })
         .count();
     assert_eq!((idle, burst), (2, 5));
-    // a poll seconds after the last earns all of them at once
+    // a poll several seconds after the last one adds all the credit at once
     let mut b = agent();
     for t in 0..5 {
         b.local_changed();
@@ -406,4 +406,21 @@ fn c9_1_1_c_a_local_change_sends_a_frame_at_once() {
 fn an_agent_fits_in_a_static_and_a_large_one_costs_its_table_and_nothing_more() {
     static _A: Agent<8> = Agent::new(Config::DEFAULT);
     assert!(core::mem::size_of::<Agent<8>>() < 8 * core::mem::size_of::<lldp_agent::Entry>() + 128);
+}
+
+#[test]
+fn c9_2_5_16_the_link_coming_up_restores_the_transmit_credit() {
+    let mut a = agent();
+    let burst = |a: &mut Small| {
+        (0..10)
+            .filter(|&t| {
+                a.local_changed();
+                a.poll(t, true)
+            })
+            .count()
+    };
+    assert_eq!(burst(&mut a), 5, "all the credit there is");
+    assert_eq!(burst(&mut a), 0, "none left");
+    a.link_up();
+    assert_eq!(burst(&mut a), 5, "restored");
 }

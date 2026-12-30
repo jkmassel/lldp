@@ -1,11 +1,11 @@
 //! Run the crate over real frames and malformed ones. Three frames are in the tests themselves
-//! (tests/common). The rest are other projects' test files, with the malformed ones tcpdump's and
-//! lldpd's fuzzers found. They are not in the repository: tools/fetch_corpus.sh puts them under
-//! testdata/, and they are used when they are there.
+//! (tests/common). The rest are other projects' test files, including malformed frames found by
+//! fuzzers. Those are not in the repository: tools/fetch_corpus.sh downloads them into testdata/,
+//! and the tests use them if they are there.
 mod common;
 use lldp_wire::{Frame, Neighbor};
 
-/// Exercise every code path on a frame; the point is that none of it may panic.
+/// Exercise every code path on a frame; none of it may panic.
 fn poke(frame: &[u8]) {
     let _ = common::digest(frame);
     let _ = Neighbor::parse(frame);
@@ -24,8 +24,8 @@ fn all_frames() -> Vec<Vec<u8>> {
     kept.into_iter().chain(files).collect()
 }
 
-/// The fewest frames there can be, by what is here: of those kept in the tests, and of the
-/// fetched ones.
+/// The smallest number of frames to expect: `kept` from the tests themselves, plus `fetched` if
+/// the other projects' files are there.
 fn least(kept: usize, fetched: usize) -> usize {
     kept + if common::fetched() { fetched } else { 0 }
 }
@@ -36,24 +36,25 @@ fn the_corpus_is_all_there() {
         .iter()
         .filter(|f| Frame::new(f).is_ok())
         .count();
-    let least = least(3, 20);
+    let least = least(3, 260);
     assert!(
         lldp >= least,
         "only {lldp} LLDP frames, of {least} at the least"
     );
 }
 
-/// FNV-1a of the reviewed digest of the fetched files, which has their text in it and so is not
-/// in the repository either.
-const REVIEWED: u64 = 0xE663_9B71_2A65_B9A1;
+/// FNV-1a hash of the reviewed digest of the downloaded files. The digest contains text from those
+/// files, so it is not in the repository either.
+const REVIEWED: u64 = 0xB290_B0B3_3E61_02F5;
 fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| {
         (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3)
     })
 }
 
-/// The digest of the fetched files must be the reviewed one. After an intended change, write it
-/// out with `LLDP_BLESS=1 cargo test` and review it.
+/// The digest of the downloaded files must be the reviewed one. After an intended change, write it
+/// out with `LLDP_BLESS=1 cargo test`, compare it with tcpdump's decode
+/// (tools/compare_tcpdump.py), and review what changed.
 #[test]
 fn corpus_matches_the_reviewed_digest() {
     if !common::fetched() {
@@ -66,7 +67,7 @@ fn corpus_matches_the_reviewed_digest() {
     assert_eq!(
         fnv(&got),
         REVIEWED,
-        "the fetched files' digest is another (LLDP_BLESS=1 writes it to testdata/expected.txt; once reviewed, its sum {:#x} goes in REVIEWED)",
+        "the digest of the downloaded files has changed (LLDP_BLESS=1 writes it to testdata/expected.txt; once reviewed, put its hash {:#x} in REVIEWED)",
         fnv(&got)
     );
 }

@@ -1,9 +1,8 @@
-# The standard, and how the crate measures up
+# How the crates follow the standard
 
-`tests/spec.rs` checks the crate against IEEE Std 802.1AB-2016 clause by clause, and against
-the two documents that define the IEEE 802.1 and IEEE 802.3 TLVs. This page says where the text
-came from, which test covers which rule, how the agent follows Clause 9, and what was not
-checked. Every test passes.
+`tests/spec.rs` checks `lldp-wire` against IEEE Std 802.1AB-2016 clause by clause, and against
+the two documents that define the IEEE 802.1 and IEEE 802.3 TLVs. This page lists the documents,
+which test covers which rule, how the agent follows Clause 9, and what was not checked.
 
 ## Sources
 
@@ -20,21 +19,21 @@ of it.
 Figure D-5 of IEEE Std 802.1Q-2022 (VID Usage Digest) is printed as a copy of Figure D-4. The
 text around it says the digest is a CRC-32, so the test takes it to be four octets.
 
-## An open reading: extra octets in a fixed-length TLV
+## An unclear rule: extra octets in a fixed-length TLV
 
 802.1AB-2005 said that octets beyond a TLV's fields are ignored. The 2016 edition dropped that
 sentence and added 9.2.7.7.2 d): a TLV is discarded if "the TLV information string length is
 greater than the maximum permitted length … as specified for that TLV". Read strictly, a Port
 VLAN ID TLV of 7 octets (the figure says 6) would be discarded.
 
-The crate applies d) to the basic TLVs, whose lengths 802.1AB itself fixes, and keeps the 2005
-rule for the IEEE 802.1 and IEEE 802.3 ones, reading the fields it knows from the front
-(`octets_beyond_the_fields_…`). The reason is that those TLVs are extended by lengthening them:
-Power Via MDI has grown from 7 octets to 12 to 29, and 802.3 79.3.7.1 says of its own TLV that
-additional octets shall be ignored. Discarding on length would drop a neighbour's PVID or PoE
-state the day a later edition appends a field.
+The crate applies d) to the optional basic TLVs, whose lengths 802.1AB itself fixes. For the IEEE
+802.1 and IEEE 802.3 TLVs it follows the 2005 rule, and reads the fields it knows from the front
+(`octets_beyond_the_fields_…`). The reason is that new editions add fields to the end of these
+TLVs. Power Via MDI can be 7, 12 or 29 octets long, and 802.3 79.3.7.1 says of its own TLV that
+additional octets shall be ignored. Discarding a TLV for its length would lose a neighbour's PVID
+or PoE state whenever a later edition added a field.
 
-## The crate, rule by rule
+## How the wire crate follows each rule
 
 | Clause | Rule | Test |
 | --- | --- | --- |
@@ -56,7 +55,7 @@ state the day a later edition appends a field.
 | 8.5.8, Table 8-4 | Capability bits, TLV layout, Station Only alone | `c8_5_8_1_…` |
 | 9.2.7.7.2 c) | A TLV in error does not discard the LLDPDU | `c9_2_7_7_2_c_…` |
 | 9.2.7.7.2 b), e) | Short TLVs are not decoded; a truncated mandatory TLV invalidates the frame | `c9_2_7_7_2_b_…is_not_decoded`, `c9_2_7_7_2_e_a_mandatory_…` |
-| 8.5.9, Figure 8-11 | Management address fields and bounds (9 to 167 octets); the builder's IPv4 form; a MAC address as family 6 | `c8_5_9_management_…`, `c8_5_9_the_builder_…` |
+| 8.5.9, Figure 8-11 | Management address fields and bounds (9 to 167 octets; an address outside 1 to 31 octets discards the LLDPDU); the builder's IPv4 form; a MAC address as family 6 | `c8_5_9_management_…`, `c8_5_9_the_builder_…` |
 | 8.6.1, Figure 8-12 | Organizationally specific TLV layout, 507-octet limit | `c8_6_1_…` |
 | 9.2.7.7.1 f), g) | Reserved types and unknown OUIs are assumed valid and handed back whole | `c9_2_7_7_1_f_g_…` |
 | 9.2.5.22, Figure 9-1 | txTTL = min(65535, msgTxInterval × msgTxHold + 1): 121 s by default | `c9_2_5_22_…` |
@@ -77,8 +76,8 @@ state the day a later edition appends a field.
 | 802.1Q D.2.3 | VLAN Name of 0 to 32 octets; several per LLDPDU | `q_d2_3_vlan_name` |
 | 802.1Q D.2.4 | Protocol Identity | `q_d2_4_…` |
 | 802.1Q Figure D-3, 802.1AB 9.2.7.7.2 d) | A VLAN name over 32 octets: the TLV is discarded, the LLDPDU kept | `q_d2_3_a_vlan_name_over_32_…` |
-| 802.1Q D.1, D.2.5, D.2.6 | The basic set is supported whole: VID Usage Digest and Management VID are decoded | `q_d2_5_d2_6_…` |
-| 802.1Q Table D-1 | The congestion notification, DCBX and EVB sets are not claimed and come back undecoded | `q_d1_…` |
+| 802.1Q D.1, D.2.5, D.2.6 | The whole basic set is supported: VID Usage Digest and Management VID are decoded | `q_d2_5_d2_6_…` |
+| 802.1Q Table D-1 | The congestion notification, DCBX and EVB sets are not supported and come back undecoded | `q_d1_…` |
 | 802.3 79.1.1 | Frames padded to 60 octets; LLDPDU at most 1500 | `e79_1_1_…` |
 | 802.3 79.3.1 | MAC/PHY Configuration/Status, bit order of the advertised capabilities; an all-zero TLV is valid | `e79_3_1_…` (two tests) |
 | 802.3 79.3.2 | Power Via MDI of 7, 12 or 29 octets; only the port class bit is defined for both ends | `e79_3_2_…` |
@@ -86,30 +85,31 @@ state the day a later edition appends a field.
 | 802.3 79.3.4 | Maximum Frame Size: 1518, 1522 or 2000; other values are reported as sent | `e79_3_4_…` (two tests) |
 | 802.3 Table 79-1, 79.5.3 | EEE, EEE fast wake, Additional Ethernet Capabilities and Power Via MDI Measurements are optional and come back undecoded | `e79_3_tlvs_…` |
 
-## The agent, read against Clause 9
+## How the agent follows Clause 9
 
-The neighbour table and the timing of what is sent are [`lldp-agent`](../../lldp-agent)'s, tested
-rule by rule in its `tests/agent.rs`. What goes into your own frame (constant chassis and port IDs,
-8.5.2 and 8.5.3; a management address, 8.5.9.4) is yours to give `Builder`.
+[`lldp-agent`](../../lldp-agent) keeps the neighbour table and decides when to send. Its
+`tests/agent.rs` tests each rule. You choose what goes into your own frame and pass it to `Builder`.
+The standard's rules for that include constant chassis and port IDs (8.5.2 and 8.5.3) and a
+management address (8.5.9.4).
 
 | Clause | The standard | The agent |
 | --- | --- | --- |
 | 7.4 a), 9.2.5.9 | An agent takes only frames addressed to its own LLDP address | Frames to any other destination are counted and dropped |
 | 9.2.5.7, 9.2.5.22 | 30 s interval, TTL 121 s | As required |
-| 9.1.1 c) | Transmit at once on a local change | On `local_changed`, and when the link comes up |
-| Figure 9-3, 9.2.5.18, 9.2.5.19 | A new neighbour starts four transmissions one second apart, the first at once | As required: a running count is left alone when another neighbour appears mid-way |
-| Figure 9-3, 9.2.5.16, 9.2.5.17 | A credit of at most five frames, refilled one a second | As required: restored to five when the link comes up |
+| 9.1.1 c) | Transmit at once on a local change | When the caller calls `local_changed` or `link_up` |
+| Figure 9-3, 9.2.5.18, 9.2.5.19 | A new neighbour starts four transmissions one second apart, the first at once | As required. Another new neighbour during the four doesn't restart the count |
+| Figure 9-3, 9.2.5.16, 9.2.5.17 | A credit of at most five frames, refilled one a second | As required. `link_up` restores it to five |
 | 9.1.5, 9.2.7.5 | A neighbour's information is replaced whole by each LLDPDU and aged out after its TTL | As required |
 | 8.5.4 b) | A TTL of zero deletes the neighbour | As required |
-| 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required |
-| 9.1.4 | Too many neighbours: the choice of what to discard is the implementation's | `Agent<N>` keeps `N`; a device heard with all of them current is not taken in, and is counted |
-| 9.2.5 | `adminStatus`, `reinitDelay` | Not kept: the agent always sends and receives. To stop, the caller sends a frame with a TTL of zero and stops polling |
-| 9.2.5.21 | `tooManyNeighborsTimer` | Not kept: a device dropped for want of room is taken in as soon as there is room |
+| 9.1.6, Figure 9-2 | After a link failure the information stays until it ages out; it is cleared when the port comes back | As required. The caller calls `link_up` when the port comes back |
+| 9.1.4 | Too many neighbours: the choice of what to discard is the implementation's | `Agent<N>` keeps `N`. When the table is full, a new device is not added, only counted |
+| 9.2.5 | `adminStatus`, `reinitDelay` | Not implemented: the agent always sends and receives. To stop, the caller sends a frame with a TTL of zero and stops polling |
+| 9.2.5.21 | `tooManyNeighborsTimer` | Not implemented: a device that was not added because the table was full is added the next time it is heard, if there is room by then |
 
-Two things the crate does that the standard doesn't speak to:
+To compare neighbours, `lldp-wire` has two functions that the standard doesn't define:
 
-- `Neighbor::same_port()` compares a 64-bit hash of the whole chassis and port IDs, so two
-  different neighbours could in principle compare equal.
+- `Neighbor::same_port()` compares a 64-bit hash of the whole chassis and port IDs, along with
+  the start of each, so two different neighbours could in principle compare equal.
 - `Neighbor::same_attachment()` treats a missing Port VLAN ID as unknown, not as a change.
 
 ## Not checked
