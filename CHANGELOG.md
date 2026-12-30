@@ -12,6 +12,12 @@ Both crates share a version number and follow [Semantic Versioning](https://semv
   more bytes of RAM.
 - Breaking: `OrgTlv::PowerViaMdi` has `dll` and `ext` instead of the undecoded bytes, `more`. Those
   bytes are still in `Org::data`, after the first three.
+- `Frame::network_policy` reads which VLAN and priorities a switch wants for voice or video
+  (LLDP-MED), and `Builder::med` asks for them. `Neighbor` doesn't keep them, so a change of policy
+  alone is reported as `Refreshed`.
+- `Config::fast_start_on_link_up` sends four frames in quick succession when the link comes up, as
+  LLDP-MED requires of endpoints. Breaking: a `Config` written out in full needs the new field.
+- A new example, `voice_vlan`: a phone learns its VLAN from the switch.
 - A new example, `poe`: a device asks for more power and waits for the answer.
 
 ## 0.2.1 (2026-12-29)

@@ -2,8 +2,9 @@
 //!
 //!     cargo run -p lldp-wire --example build
 use lldp_wire::{
-    AutoNeg, Builder, ChassisId, DEFAULT_TTL_S, Error, MauType, Neighbor, PdClass, PdPower,
-    PdSource, PortId, PowerPriority, PowerValue, pmd,
+    Application, AutoNeg, Builder, ChassisId, DEFAULT_TTL_S, Dscp, Error, MauType, MedDevice,
+    Neighbor, NetworkPolicy, PdClass, PdPower, PdSource, PortId, PowerPriority, PowerValue, VlanId,
+    VlanPriority, pmd,
 };
 
 const MAC: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
@@ -60,6 +61,37 @@ fn type3_request(buf: &mut [u8]) -> Result<usize, Error> {
         .finish()
 }
 
+/// What the same device sends if it plays audio or video: LLDP-MED, asking the switch which VLAN and
+/// priorities to use. LLDP-MED requires the speed and duplex too.
+fn policy_request(buf: &mut [u8]) -> Result<usize, Error> {
+    Builder::new(buf, MAC)
+        .chassis_mac(MAC)
+        .port_mac(MAC)
+        .ttl(DEFAULT_TTL_S)
+        .system_name(b"unit-1")
+        .mac_phy(
+            AutoNeg::Enabled,
+            pmd::BASE_100TX | pmd::BASE_100TX_FULL,
+            MauType::Base100TxFull,
+        )
+        .med(
+            MedDevice::MediaEndpoint,
+            [
+                (Application::StreamingVideo, NetworkPolicy::Unknown),
+                // this one has been set
+                (
+                    Application::Voice,
+                    NetworkPolicy::Tagged {
+                        vlan: VlanId::new(100).expect("100 is a VLAN number"),
+                        priority: VlanPriority::new(5).expect("5 is a priority"),
+                        dscp: Dscp::new(46).expect("46 is a DSCP"),
+                    },
+                ),
+            ],
+        )
+        .finish()
+}
+
 fn main() {
     let mut buf = [0; 256];
     let len = announcement(&mut buf).expect("fits, and follows the standard's rules");
@@ -72,6 +104,9 @@ fn main() {
 
     let len = type3_request(&mut buf).expect("fits, and follows the standard's rules");
     println!("type3_request: {:02x?}", &buf[..len]);
+
+    let len = policy_request(&mut buf).expect("fits, and follows the standard's rules");
+    println!("policy_request: {:02x?}", &buf[..len]);
 
     // before the device stops: this tells the other end to forget it now. The IDs are the ones in
     // the announcement.

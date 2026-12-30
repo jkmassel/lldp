@@ -693,3 +693,31 @@ fn our_own_frames_cause_no_fast_start() {
     a.receive(&switch(b"0/1", None), 1);
     assert_eq!(sends(&mut a, 10, 30_000), [30_000]);
 }
+
+#[test]
+fn an_lldp_med_endpoint_begins_a_fast_start_when_the_link_comes_up() {
+    let config = Config {
+        fast_start_on_link_up: true,
+        ..Config::DEFAULT
+    };
+    // TIA-1057 11.3.1: at the start, and after each loss of link
+    let mut a: Small = Agent::new(config);
+    assert_eq!(sends(&mut a, 0, 35_000), [0, 1000, 2000, 3000, 33_000]);
+    assert!(!a.poll(40_000, Link::Down));
+    let again = [50_000, 51_000, 52_000, 53_000, 83_000];
+    assert_eq!(sends(&mut a, 50_000, 35_000), again);
+    a.link_up();
+    let again = [90_000, 91_000, 92_000, 93_000, 123_000];
+    assert_eq!(sends(&mut a, 90_000, 35_000), again);
+    // a link that was down at the start
+    let mut a: Small = Agent::new(config);
+    assert!(!a.poll(0, Link::Down));
+    assert_eq!(sends(&mut a, 5000, 9000), [5000, 6000, 7000, 8000]);
+    // the switch is heard during it: one more frame at once, and the count goes on
+    let mut a: Small = Agent::new(config);
+    assert_eq!(sends(&mut a, 0, 1500), [0, 1000]);
+    a.receive(&switch(b"1", None), 1500);
+    assert_eq!(sends(&mut a, 1500, 9000), [1500, 2500]);
+    // off by default
+    assert_eq!(sends(&mut agent(), 0, 35_000), [0, 30_000]);
+}

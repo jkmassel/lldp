@@ -42,6 +42,8 @@
 //!   - at once when the caller's own information changes ([`Agent::local_changed`], 9.1.1 c));
 //!   - four times, one second apart, when a new neighbour appears (a "fast start"). Another new
 //!     neighbour during a fast start makes a frame due at once, but doesn't restart the count.
+//!     LLDP-MED endpoints also do this when the link comes up: see
+//!     [`Config::fast_start_on_link_up`].
 //! - **The transmit credit** limits how often frames go out, so that information that keeps
 //!   changing can't flood the link. Each frame uses one credit. There are at most five, and one is
 //!   added each second.
@@ -124,6 +126,10 @@ pub struct Config {
     pub fast_interval_s: u32,
     /// `txFastInit`: frames in a fast start (9.2.5.19).
     pub fast_count: u32,
+    /// Also begin a fast start when the link comes up, without waiting for a neighbour. LLDP-MED
+    /// requires this of a phone, a camera or another endpoint: it makes a switch send its network
+    /// policy sooner if the first frame is lost. Off by default.
+    pub fast_start_on_link_up: bool,
     /// `txCreditMax`: the most frames that may go out in a burst (9.2.5.17).
     pub credit_max: u32,
     /// `adminStatus`: whether to send, receive or both (9.2.5).
@@ -137,6 +143,7 @@ impl Config {
         tx_hold: 4,
         fast_interval_s: lldp_wire::FAST_TX_INTERVAL_S,
         fast_count: lldp_wire::FAST_TX_COUNT,
+        fast_start_on_link_up: false,
         credit_max: lldp_wire::TX_CREDIT_MAX,
         mode: Mode::SendAndReceive,
     };
@@ -148,6 +155,14 @@ impl Config {
             .saturating_mul(self.tx_hold)
             .saturating_add(1);
         u16::try_from(s).unwrap_or(u16::MAX)
+    }
+    /// How many frames of a fast start to send when the link comes up.
+    const fn fast_at_link_up(&self) -> u32 {
+        if self.fast_start_on_link_up {
+            self.fast_count
+        } else {
+            0
+        }
     }
 }
 
@@ -290,7 +305,7 @@ impl<const N: usize, const TEXT: usize> Agent<N, TEXT> {
             },
             sent_ms: 0,
             now: true,
-            fast: 0,
+            fast: config.fast_at_link_up(),
             credit: config.credit_max,
             credit_ms: 0,
             down_ms: None,
@@ -348,7 +363,8 @@ impl<const N: usize, const TEXT: usize> Agent<N, TEXT> {
     /// since.
     pub fn link_up(&mut self) {
         self.table = [None; N];
-        (self.now, self.fast, self.credit) = (true, 0, self.config.credit_max);
+        self.fast = self.config.fast_at_link_up();
+        (self.now, self.credit) = (true, self.config.credit_max);
         self.down_ms = None;
     }
 
@@ -359,8 +375,8 @@ impl<const N: usize, const TEXT: usize> Agent<N, TEXT> {
         while let Some(at) = self.old_link_entry(down_ms) {
             self.remove(at);
         }
-        if self.is_empty() {
-            self.fast = 0;
+        if self.is_empty() || self.config.fast_start_on_link_up {
+            self.fast = self.config.fast_at_link_up();
         }
         (self.now, self.credit) = (true, self.config.credit_max);
     }

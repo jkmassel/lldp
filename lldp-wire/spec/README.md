@@ -9,8 +9,11 @@ which test covers which rule, how the agent follows Clause 9, and what was not c
 - IEEE Std 802.1AB-2016: LLDP itself, the current edition.
 - IEEE Std 802.1Q-2022, Annex D: the IEEE 802.1 TLVs.
 - IEEE Std 802.3-2022, Clause 79: the IEEE 802.3 TLVs.
+- ANSI/TIA-1057 (LLDP-MED): its Capabilities and Network Policy TLVs. The tests use
+  [draft 07](https://www.cs.columbia.edu/sip/draft/civic/notes/LLDP-MED%20Draft%2007-R1.doc) of it:
+  see "Not checked".
 
-They are IEEE's copyright and are not in the repository; `.gitignore` here keeps local copies out
+They are the copyright of IEEE and TIA, and are not in the repository; `.gitignore` here keeps local copies out
 of it.
 
 802.1AB-2016 cites the 2014 and 2012 editions of those two documents by date; the tests use the
@@ -88,6 +91,13 @@ or PoE state whenever a later edition added a field.
 | 802.3 79.3.3 | Link Aggregation (deprecated) | `e79_3_3_…` |
 | 802.3 79.3.4 | Maximum Frame Size: 1518, 1522 or 2000; other values are reported as sent | `e79_3_4_…` (two tests) |
 | 802.3 Table 79-1, 79.5.3 | EEE, EEE fast wake, Additional Ethernet Capabilities and Power Via MDI Measurements are optional and come back undecoded | `e79_3_tlvs_…` |
+| TIA-1057 10.2.2 | LLDP-MED Capabilities: the bits, the device type and its reserved values | `med10_2_2_…` |
+| TIA-1057 10.2.3 | Network Policy: each field, and which ones to ignore when a policy is unknown or untagged; VLAN 0 and the reserved 4095 | `med10_2_3_network_policy`, `med10_2_3_1_…` |
+| TIA-1057 11.4 | An LLDP-MED TLV before the Capabilities TLV is discarded | `med11_4_…` |
+| TIA-1057 10.2.2.3, 10.2.3.8 | The builder sends the Capabilities TLV first, and one policy for each application | `med10_2_what_…` |
+
+An LLDP-MED TLV that is too short is ignored, and the rest of the frame counts: 802.1AB 9.2.7.7.2 b) is
+applied only to the IEEE TLVs.
 
 ## How the agent follows Clause 9
 
@@ -110,6 +120,7 @@ management address (8.5.9.4).
 | 9.2.5 | `adminStatus`: send, receive or both | `Config::mode`, set when the agent is made. A sending agent ignores every frame; a receiving one never sends, and its table still ages |
 | 9.2.5 | `adminStatus` = `disabled`, `reinitDelay` | Not implemented. To stop, the caller sends the frame that `Builder::shutdown` writes and stops polling |
 | 9.2.5.21 | `tooManyNeighborsTimer` | Not implemented: a device that was not added because the table was full is added the next time it is heard, if there is room by then |
+| TIA-1057 11.3.1 | An LLDP-MED endpoint begins a fast start when the link comes up | With `Config::fast_start_on_link_up` |
 
 One rule is the agent's own: it ignores its own frames when they come back to it, once the caller has
 given its IDs to `Agent::set_own_id`.
@@ -131,4 +142,9 @@ To compare neighbours, `lldp-wire` has two functions that the standard doesn't d
   [contribution to IEEE P802.3da](https://grouper.ieee.org/groups/802/3/da/public/0125/SPMD_Potterf_LLDP_TLV_Proposals.docx),
   and not against the published standard. The builder has no method for a device that supplies power,
   or for a dual-signature one.
+- LLDP-MED was checked against draft 07 of ANSI/TIA-1057, from August 2005, and not against the
+  published standard. Its location, extended power and inventory TLVs come back undecoded, its MIB is
+  left out, and nothing checks that a frame with LLDP-MED also has the TLVs it requires from
+  802.1AB (9.2). A switch must send LLDP-MED TLVs only after it hears an LLDP-MED device (11.2): the
+  agent has no such logic.
 - The state diagrams for agreeing on power (802.3 33.6 and 145.5): the caller runs them.
