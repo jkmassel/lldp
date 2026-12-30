@@ -2142,23 +2142,18 @@ fn e79_3_2_7_to_13_type_3_and_4_extension() {
     data.extend([0x87, 0xF6]); // 4-pair to a single-signature device, alternative A: class 6
     data.extend([0x02, 0x02, 0x58, 0x04]); // setup, the most available, Autoclass
     data.extend([0x74, 0x00, 0x3C]); // power down (0x1D in the top 6 bits), 60 s
-    let ext = |data: &[u8]| match org_of(DOT3, 2, data) {
-        OrgTlv::PowerViaMdi { ext, .. } => ext,
-        other => panic!("{other:?}"),
-    };
+    fn ext(data: &[u8]) -> Option<PowerExt<'_>> {
+        match org_of(DOT3, 2, data) {
+            OrgTlv::PowerViaMdi { ext, .. } => ext,
+            other => panic!("{other:?}"),
+        }
+    }
     let e = ext(&data).unwrap();
-    let want = PowerExt {
-        requested_a: 3,
-        requested_b: 4,
-        allocated_a: 5,
-        allocated_b: 6,
-        status: 0x87F6,
-        setup: 2,
-        max_available: 600,
-        autoclass: 4,
-        power_down: 0x74003C,
-    };
-    assert_eq!(e, want);
+    assert_eq!((e.requested_a(), e.requested_b()), (3, 4));
+    assert_eq!((e.allocated_a(), e.allocated_b()), (5, 6));
+    assert_eq!((e.status(), e.setup()), (0x87F6, 2));
+    assert_eq!((e.max_available(), e.autoclass()), (600, 4));
+    assert_eq!(e.power_down(), 0x74003C);
     assert_eq!((e.class(), e.power_down_s()), (Some(6), Some(60)));
     // Table 79-14: 0 and 9 to 14 are reserved, 15 is a dual-signature device
     for n in 0..16u8 {
@@ -2274,6 +2269,9 @@ fn a_supplying_device_grants_a_request_it_has_seen() {
         (0x07, 0x10, 220, 130, false), // it allows less
         (0x07, 0x10, 130, 255, false), // it hasn't seen this request yet
         (0x00, 0x50, 220, 220, false), // another powered device
+        (0x07, 0x10, 220, 999, true),
+        (0x07, 0x10, 220, 1000, false), // Table 79-9: the valid values end at 999
+        (0x07, 0x10, 220, u16::MAX, false),
     ] {
         let (r, a) = (requested.to_be_bytes(), allocated.to_be_bytes());
         let data = [support, 1, 5, bits, r[0], r[1], a[0], a[1]];

@@ -108,83 +108,86 @@ impl DllPower {
     }
 
     /// Whether this, from the supplying device, allows the power you asked for: it has seen that
-    /// request, and allows at least as much. Until then, don't draw more than you did before.
+    /// request, and allows at least as much. Until then, don't draw more than you did before. An
+    /// allowance over 99.9 W isn't valid, and allows nothing.
     pub fn grants(&self, requested: PowerValue) -> bool {
         self.power_type.is_pse()
             && self.requested == requested.get()
-            && self.allocated >= requested.get()
+            && (requested.get()..=PowerValue::MAX).contains(&self.allocated)
     }
 }
 
-/// The fields that PoE types 3 and 4 add (79.3.2.7 to 79.3.2.13), as sent. Powers are in units of
-/// 0.1 W. "A" and "B" are the two sets of pairs, for a device that is powered separately on each (a
-/// "dual-signature" device). A single-signature device sends 0 for them.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct PowerExt {
+/// The fields that PoE types 3 and 4 add (79.3.2.7 to 79.3.2.13). Each method reads one from the
+/// frame, as sent. Powers are in units of 0.1 W. "A" and "B" are the two sets of pairs, for a device
+/// that is powered separately on each (a "dual-signature" device). A single-signature device sends 0
+/// for them.
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub struct PowerExt<'a>(&'a [u8; 17]);
+impl<'a> PowerExt<'a> {
+    pub(crate) fn decode(d: &'a [u8]) -> Option<Self> {
+        d.first_chunk().map(Self)
+    }
+
     /// The power asked for on A.
-    pub requested_a: u16,
+    pub fn requested_a(&self) -> u16 {
+        u16::from_be_bytes([self.0[0], self.0[1]])
+    }
     /// The power asked for on B.
-    pub requested_b: u16,
+    pub fn requested_b(&self) -> u16 {
+        u16::from_be_bytes([self.0[2], self.0[3]])
+    }
     /// The power allowed on A.
-    pub allocated_a: u16,
+    pub fn allocated_a(&self) -> u16 {
+        u16::from_be_bytes([self.0[4], self.0[5]])
+    }
     /// The power allowed on B.
-    pub allocated_b: u16,
+    pub fn allocated_b(&self) -> u16 {
+        u16::from_be_bytes([self.0[6], self.0[7]])
+    }
     /// The power status bits (Table 79-14). [`PowerExt::class`] reads the class from them.
-    pub status: u16,
+    pub fn status(&self) -> u16 {
+        u16::from_be_bytes([self.0[8], self.0[9]])
+    }
     /// The system setup bits (Table 79-15): the exact type, and whether the loads on A and B are
     /// separate.
-    pub setup: u8,
-    /// The most that the supplying device could allow.
-    pub max_available: u16,
-    /// The Autoclass bits (Table 79-17).
-    pub autoclass: u8,
-    /// The power down field (Table 79-18), 24 bits. [`PowerExt::power_down_s`] reads it.
-    pub power_down: u32,
-}
-impl PowerExt {
-    pub(crate) fn decode(d: &[u8]) -> Option<Self> {
-        let d: &[u8; 17] = d.get(..17)?.try_into().ok()?;
-        let be16 = |hi, lo| u16::from_be_bytes([hi, lo]);
-        let &[
-            a,
-            b,
-            c,
-            e,
-            f,
-            g,
-            h,
-            i,
-            s0,
-            s1,
-            setup,
-            m0,
-            m1,
-            autoclass,
-            p0,
-            p1,
-            p2,
-        ] = d;
-        Some(PowerExt {
-            requested_a: be16(a, b),
-            requested_b: be16(c, e),
-            allocated_a: be16(f, g),
-            allocated_b: be16(h, i),
-            status: be16(s0, s1),
-            setup,
-            max_available: be16(m0, m1),
-            autoclass,
-            power_down: u32::from_be_bytes([0, p0, p1, p2]),
-        })
+    pub fn setup(&self) -> u8 {
+        self.0[10]
     }
-
+    /// The most that the supplying device could allow.
+    pub fn max_available(&self) -> u16 {
+        u16::from_be_bytes([self.0[11], self.0[12]])
+    }
+    /// The Autoclass bits (Table 79-17).
+    pub fn autoclass(&self) -> u8 {
+        self.0[13]
+    }
+    /// The power down field (Table 79-18), 24 bits. [`PowerExt::power_down_s`] reads it.
+    pub fn power_down(&self) -> u32 {
+        u32::from_be_bytes([0, self.0[14], self.0[15], self.0[16]])
+    }
     /// The power class, 1 to 8. `None` for a dual-signature device, or a reserved value.
     pub fn class(&self) -> Option<u8> {
-        let class = self.status.to_be_bytes()[1] & 0x0F;
+        let class = self.0[9] & 0x0F;
         (1..=8).contains(&class).then_some(class)
     }
     /// If the powered device asks to be switched off: for how many seconds, 0 meaning for good.
     pub fn power_down_s(&self) -> Option<u32> {
-        (self.power_down >> 18 == POWER_DOWN_REQUEST).then_some(self.power_down & 0x3_FFFF)
+        (self.power_down() >> 18 == POWER_DOWN_REQUEST).then_some(self.power_down() & 0x3_FFFF)
+    }
+}
+impl core::fmt::Debug for PowerExt<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PowerExt")
+            .field("requested_a", &self.requested_a())
+            .field("requested_b", &self.requested_b())
+            .field("allocated_a", &self.allocated_a())
+            .field("allocated_b", &self.allocated_b())
+            .field("status", &self.status())
+            .field("setup", &self.setup())
+            .field("max_available", &self.max_available())
+            .field("autoclass", &self.autoclass())
+            .field("power_down", &self.power_down())
+            .finish()
     }
 }
 /// The value that asks for power down (Table 79-18). Any other is ignored.
@@ -194,6 +197,9 @@ const POWER_DOWN_REQUEST: u32 = 0x1D;
 #[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord)]
 pub struct PowerValue(u16);
 impl PowerValue {
+    /// The most that the standard allows, in units of 0.1 W.
+    const MAX: u16 = 999;
+
     /// `tenths` is in units of 0.1 W: 255 is 25.5 W. `None` unless it is from 1 to 999.
     ///
     /// ```
@@ -202,7 +208,7 @@ impl PowerValue {
     /// assert_eq!(PowerValue::new(1000), None);
     /// ```
     pub const fn new(tenths: u16) -> Option<Self> {
-        if tenths >= 1 && tenths <= 999 {
+        if tenths >= 1 && tenths <= Self::MAX {
             Some(PowerValue(tenths))
         } else {
             None
@@ -273,6 +279,8 @@ pub enum PdSource {
 ///    `allocated`. [`Neighbor::power`](crate::Neighbor::power) has it.
 /// 3. To get another amount of power, change `requested`. Draw more only when
 ///    [`DllPower::grants`] says yes.
+/// 4. After you lower `requested`, wait until the other end's [`DllPower::requested`] shows the lower
+///    value before you raise it again. Otherwise its old answer looks like a new one.
 ///
 /// Send a new frame at once after each change.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

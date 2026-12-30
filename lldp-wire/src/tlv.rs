@@ -262,7 +262,7 @@ pub enum OrgTlv<'a> {
         /// How much power is asked for and allowed, if the sender says. 802.3at added this.
         dll: Option<DllPower>,
         /// The fields for PoE types 3 and 4, if there are any. 802.3bt added these.
-        ext: Option<PowerExt>,
+        ext: Option<PowerExt<'a>>,
     },
     /// Link Aggregation: IEEE 802.1 subtype 7, or the deprecated IEEE 802.3 subtype 3.
     LinkAggregation {
