@@ -72,8 +72,8 @@ There are more examples. Run one with `cargo run -p <crate> --example <name>`:
 
 ## Status
 
-This is version 0.2, and the API may still change. The crates need Rust 1.88 or later; raising that minimum counts as a minor version change. Changes are listed in
-[CHANGELOG.md](CHANGELOG.md).
+This is version 0.2, and the API may still change. The crates need Rust 1.88 or later; raising that
+minimum counts as a minor version change. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 What the crates don't do:
 
