@@ -82,9 +82,12 @@ try:
 
             s.send(frames["type3_request"])
             shown = wait_for("our type 3 request in lldpd", lambda: '"51000"' in (seen := neighbour()) and seen)
-            # Not "power-type-ext": lldpd 1.0.18 doesn't shift that field, and shows type 3 as type 4.
-            for value in ('"25500"', '"class 6"', '"4-pair powered single-signature PD"', '"single-signature PD or 2-pair only PSE"'):
+            # Not "power-type-ext": lldpd 1.0.19 doesn't shift that field, and shows type 3 as type 4.
+            for value in ('"25500"', '"class 6"', '"single-signature PD or 2-pair only PSE"'):
                 if value not in shown: sys.exit(f"FAILED: lldpd doesn't show {value!r}: {shown}")
+            # The names lldpd has for a powered status of 1. The first is the standard's. 1.0.19 has the second.
+            if not any(name in shown for name in ('"Powered single-signature PD"', '"2-pair powered PD"')):
+                sys.exit(f"FAILED: lldpd doesn't show a powered status of 1: {shown}")
             print("ok: lldpd reads our type 3 request")
 
             for allocated in (13000, 22000):  # the request seen, then allowed
